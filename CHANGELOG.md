@@ -15,6 +15,9 @@
   stem width.
 - `createSubset` supports fonts with CFF outlines (`CFF ` table), except
   for CID-keyed fonts. The subset has CFF outlines as well.
+- The new function `createCffSubsetTable` returns only the subset
+  `CFF ` table of a font, in CID-keyed form, instead of a font file.
+  CID-keyed fonts and glyphs built from other glyphs are not supported.
 
 ### Fixed
 

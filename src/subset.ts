@@ -1,3 +1,4 @@
+import { DataWriter } from './data-writer.ts';
 import { type Font } from './font.ts';
 import { FontBuilder } from './font-builder.ts';
 import { RawTableBuilder } from './table-builder.ts';
@@ -134,6 +135,46 @@ export function createSubset(font: Font, glyphIds: number[], options?: SubsetOpt
   const fontData = new Uint8Array(builtData.buffer, builtData.byteOffset, builtData.byteLength);
   const glyphIdMapping = new Map(glyphIds.map((id) => [id, glyphIdMap.get(id)!]));
   return { fontData, glyphIdMapping };
+}
+
+/**
+ * The result of subsetting the `CFF ` table of a font.
+ */
+export type CffSubsetTableResult = {
+  /** The data of the subset `CFF ` table. */
+  tableData: Uint8Array;
+  /** Maps original glyph IDs to their new IDs in the subset table. */
+  glyphIdMapping: ReadonlyMap<number, number>;
+};
+
+/**
+ * Creates a CID-keyed subset of the `CFF ` table of the given font,
+ * containing only the specified glyphs and glyph ID 0 (.notdef).
+ *
+ * The result is the bare table, not a font file. In this table, the
+ * glyphs have no names, but CIDs that equal their new glyph IDs. This
+ * is the form in which fonts with CFF outlines are embedded in PDF
+ * documents (font file subtype `CIDFontType0C`).
+ *
+ * CID-keyed fonts are not supported, and neither are glyphs that are
+ * built from other glyphs, since those refer to their parts by name.
+ *
+ * @param font The font to subset
+ * @param glyphIds The glyph IDs to include in the subset
+ */
+export function createCffSubsetTable(font: Font, glyphIds: number[]): CffSubsetTableResult {
+  const cffTable = font.tables.CFF;
+  if (!cffTable) {
+    throw new Error('CFF table not found in font');
+  }
+  const subsetGlyphIds = [...new Set([0, ...glyphIds])];
+  const writer = new DataWriter();
+  new CffTableBuilder(cffTable, subsetGlyphIds, { cidKeyed: true }).writeTable(writer);
+  const data = writer.getData();
+  const tableData = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+  const glyphIdMap = new Map(subsetGlyphIds.map((id, index) => [id, index]));
+  const glyphIdMapping = new Map(glyphIds.map((id) => [id, glyphIdMap.get(id)!]));
+  return { tableData, glyphIdMapping };
 }
 
 /**

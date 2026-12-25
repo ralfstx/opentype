@@ -3,7 +3,8 @@ import { readFile } from 'node:fs/promises';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { Font } from './font.ts';
-import { createSubset } from './subset.ts';
+import { createCffSubsetTable, createSubset } from './subset.ts';
+import { CffTable } from './tables/cff.ts';
 import { fromHexString } from './test-utils.ts';
 
 describe('createSubset', () => {
@@ -219,6 +220,81 @@ describe('createSubset', () => {
     );
   });
 });
+
+describe('createCffSubsetTable', () => {
+  let ttfFont: Font;
+  let cffFont: Font;
+  let glyphIds: number[];
+
+  beforeAll(async () => {
+    const ttfFileName = new URL('../fonts/noto-sans/NotoSans-Regular.ttf', import.meta.url).pathname;
+    ttfFont = Font.fromData(await readFile(ttfFileName));
+    const cffFileName = new URL('../fonts/source-sans/SourceSans3-Regular.otf', import.meta.url).pathname;
+    cffFont = Font.fromData(await readFile(cffFileName));
+    glyphIds = [...'Hello'].map((char) => cffFont.glyphMapping.get(char.codePointAt(0)!)!);
+  });
+
+  it('returns a CID-keyed CFF table', () => {
+    const { tableData } = createCffSubsetTable(cffFont, glyphIds);
+
+    const table = CffTable.read(toDataView(tableData));
+    expect(table.isCidKeyed).toBe(true);
+    expect(table.fontName).toBe(cffFont.tables.CFF!.fontName);
+  });
+
+  it('includes the .notdef glyph and each requested glyph once', () => {
+    const { tableData, glyphIdMapping } = createCffSubsetTable(cffFont, glyphIds);
+
+    const table = CffTable.read(toDataView(tableData));
+    expect(table.numGlyphs).toBe(5); // .notdef H e l o
+    expect(glyphIds.map((glyphId) => glyphIdMapping.get(glyphId))).toEqual([1, 2, 3, 3, 4]);
+  });
+
+  it('uses the new glyph IDs as CIDs', () => {
+    const { tableData } = createCffSubsetTable(cffFont, glyphIds);
+
+    expect(CffTable.read(toDataView(tableData)).charset).toEqual([0, 1, 2, 3, 4]);
+  });
+
+  it('copies the charstrings of the glyphs', () => {
+    const { tableData, glyphIdMapping } = createCffSubsetTable(cffFont, glyphIds);
+
+    const table = CffTable.read(toDataView(tableData));
+    expect(toBytes(table.readCharString(0))).toEqual(toBytes(cffFont.tables.CFF!.readCharString(0)));
+    for (const [originalId, subsetId] of glyphIdMapping) {
+      expect(toBytes(table.readCharString(subsetId))).toEqual(toBytes(cffFont.tables.CFF!.readCharString(originalId)));
+    }
+  });
+
+  it('maps the .notdef glyph to itself if requested', () => {
+    const { glyphIdMapping } = createCffSubsetTable(cffFont, [glyphIds[0], 0]);
+
+    expect([...glyphIdMapping]).toEqual([
+      [glyphIds[0], 1],
+      [0, 0],
+    ]);
+  });
+
+  it('is smaller than a subset font file', () => {
+    const { tableData } = createCffSubsetTable(cffFont, glyphIds);
+
+    expect(tableData.byteLength).toBeLessThan(createSubset(cffFont, glyphIds).fontData.byteLength);
+  });
+
+  it('throws for fonts without CFF outlines', () => {
+    expect(() => createCffSubsetTable(ttfFont, [1])).toThrow('CFF table not found in font');
+  });
+
+  it('throws for a glyph ID out of range', () => {
+    expect(() => createCffSubsetTable(cffFont, [cffFont.numGlyphs])).toThrow(
+      `Glyph ID out of range: ${cffFont.numGlyphs}`,
+    );
+  });
+});
+
+function toDataView(data: Uint8Array): DataView {
+  return new DataView(data.buffer, data.byteOffset, data.byteLength);
+}
 
 function tableTags(font: Font): string[] {
   return font.tableRecords.map((record) => record.tableTag);

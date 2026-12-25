@@ -237,7 +237,13 @@ function getStandardEncodingStringId(code: number): number {
 
 // Entries whose values depend on the layout of the table. They are
 // written with a fixed size, so that their values do not affect the layout.
-const TOP_DICT_OFFSETS = new Set<number>([CffOperators.charset, CffOperators.charStrings, CffOperators.private]);
+const TOP_DICT_OFFSETS = new Set<number>([
+  CffOperators.charset,
+  CffOperators.charStrings,
+  CffOperators.private,
+  CffOperators.fdArray,
+  CffOperators.fdSelect,
+]);
 const PRIVATE_DICT_OFFSETS = new Set<number>([CffOperators.subrs]);
 
 // Entries of the Top DICT whose values are string IDs
@@ -257,7 +263,24 @@ const TOP_DICT_STRINGS: readonly number[] = [
 // not stored in the font
 const NUM_STANDARD_STRINGS = 391;
 
-type CffLayout = { charset: number; charStrings: number; private: number; privateSize: number };
+type CffLayout = {
+  charset: number;
+  charStrings: number;
+  private: number;
+  privateSize: number;
+  // Only used in CID-keyed tables
+  fdSelect: number;
+  fdArray: number;
+};
+
+export type CffTableBuilderOptions = {
+  /**
+   * Whether to build a CID-keyed table. In such a table, the glyphs
+   * have no names. They are identified by CIDs, which equal their glyph
+   * IDs in the built table.
+   */
+  readonly cidKeyed?: boolean;
+};
 
 /**
  * Builds a 'CFF ' table that contains only the given glyphs of an
@@ -269,10 +292,15 @@ type CffLayout = { charset: number; charStrings: number; private: number; privat
  * e.g. the names of the given glyphs.
  *
  * If the charstrings cannot be analyzed, all subroutines are copied.
+ *
+ * The built table is name-keyed like the existing one, or optionally
+ * CID-keyed. A CID-keyed table has no glyph names. Its Private DICT and
+ * local subroutines belong to a font DICT that is used by all glyphs.
  */
 export class CffTableBuilder extends TableBuilder {
   private readonly table: CffTable;
   private readonly glyphIds: readonly number[];
+  private readonly cidKeyed: boolean;
   private readonly topDict: CffDict;
   private readonly charset: readonly number[];
   // The strings in use, in the order of their new string IDs
@@ -286,7 +314,7 @@ export class CffTableBuilder extends TableBuilder {
    * @param glyphIds The IDs of the glyphs to include, in the order of
    * their new glyph IDs. The first one must be 0, the `.notdef` glyph.
    */
-  constructor(table: CffTable, glyphIds: readonly number[]) {
+  constructor(table: CffTable, glyphIds: readonly number[], options?: CffTableBuilderOptions) {
     super('CFF ');
     if (table.isCidKeyed) {
       throw new Error('CID-keyed CFF fonts are not supported');
@@ -304,8 +332,10 @@ export class CffTableBuilder extends TableBuilder {
     }
     this.table = table;
     this.glyphIds = [...glyphIds];
+    this.cidKeyed = options?.cidKeyed ?? false;
     this.topDict = this.createTopDict();
-    this.charset = glyphIds.map((glyphId) => this.addString(table.charset[glyphId]));
+    // The charset of a CID-keyed table does not refer to strings
+    this.charset = this.cidKeyed ? [] : glyphIds.map((glyphId) => this.addString(table.charset[glyphId]));
     this.usedSubrs = this.findUsedSubrs();
   }
 
@@ -318,7 +348,14 @@ export class CffTableBuilder extends TableBuilder {
     // The Top DICT contains offsets to parts that follow it. Since these
     // offsets have a fixed size, a first pass with dummy values yields
     // the real ones.
-    const layout = this.write(new DataWriter(), { charset: 0, charStrings: 0, private: 0, privateSize: 0 });
+    const layout = this.write(new DataWriter(), {
+      charset: 0,
+      charStrings: 0,
+      private: 0,
+      privateSize: 0,
+      fdSelect: 0,
+      fdArray: 0,
+    });
     this.write(writer, layout);
   }
 
@@ -336,16 +373,23 @@ export class CffTableBuilder extends TableBuilder {
     writeSubrs(writer, table.globalSubrs, this.usedSubrs?.globalSubrs);
 
     const charset = writer.position - start;
-    writer.writeUint8(0); // format
-    for (const stringId of this.charset.slice(1)) {
-      writer.writeUint16(stringId);
-    }
+    this.writeCharset(writer);
+
+    const fdSelect = writer.position - start;
+    if (this.cidKeyed) this.writeFdSelect(writer);
 
     const charStrings = writer.position - start;
     writeCffIndex(
       writer,
       this.glyphIds.map((glyphId) => table.readCharString(glyphId)),
     );
+
+    const fdArray = writer.position - start;
+    if (this.cidKeyed) {
+      // A single font DICT, which only refers to the Private DICT
+      const fontDict = new Map([[CffOperators.private, [layout.privateSize, layout.private]]]);
+      writeCffIndex(writer, [encodeDict(fontDict, TOP_DICT_OFFSETS)]);
+    }
 
     const privateOffset = writer.position - start;
     const privateDict = this.createPrivateDict();
@@ -355,25 +399,75 @@ export class CffTableBuilder extends TableBuilder {
       if (table.localSubrs) writeSubrs(writer, table.localSubrs, this.usedSubrs?.localSubrs);
     }
 
-    return { charset, charStrings, private: privateOffset, privateSize: privateDict?.byteLength ?? 0 };
+    return {
+      charset,
+      charStrings,
+      private: privateOffset,
+      privateSize: privateDict?.byteLength ?? 0,
+      fdSelect,
+      fdArray,
+    };
+  }
+
+  private writeCharset(writer: DataWriter): void {
+    if (this.cidKeyed) {
+      writer.writeUint8(2); // format
+      // A single range that assigns CIDs 1, 2, ... to the glyphs after .notdef
+      if (this.numGlyphs > 1) {
+        writer.writeUint16(1);
+        writer.writeUint16(this.numGlyphs - 2);
+      }
+      return;
+    }
+    writer.writeUint8(0); // format
+    for (const stringId of this.charset.slice(1)) {
+      writer.writeUint16(stringId);
+    }
+  }
+
+  /** Writes an FDSelect that assigns all glyphs to the first font DICT. */
+  private writeFdSelect(writer: DataWriter): void {
+    writer.writeUint8(3); // format
+    writer.writeUint16(1); // number of ranges
+    writer.writeUint16(0); // first glyph of the range
+    writer.writeUint8(0); // font DICT
+    writer.writeUint16(this.numGlyphs); // end of the last range
   }
 
   private findUsedSubrs(): CharStringUsage | undefined {
     const { table } = this;
     const usage: CharStringUsage = { globalSubrs: new Set(), localSubrs: new Set() };
-    try {
-      for (const glyphId of this.glyphIds) {
-        scanCharString(table.readCharString(glyphId), table, usage);
+    let analyzed = true;
+    for (const glyphId of this.glyphIds) {
+      let accentedGlyph: AccentedGlyph | undefined;
+      try {
+        accentedGlyph = scanCharString(table.readCharString(glyphId), table, usage);
+      } catch {
+        // A subset with all subroutines is larger, but as valid as the font
+        analyzed = false;
       }
-    } catch {
-      // A subset with all subroutines is larger, but as valid as the font
-      return undefined;
+      // These glyphs refer to their parts by names, which get lost.
+      // Not detected in charstrings that cannot be analyzed.
+      if (accentedGlyph && this.cidKeyed) {
+        throw new Error(`Glyph ${glyphId} is built from other glyphs, which is not supported in CID-keyed tables`);
+      }
     }
-    return usage;
+    return analyzed ? usage : undefined;
   }
 
   private createTopDict(): CffDict {
-    const topDict = new Map(this.table.topDict);
+    const topDict = new Map<number, readonly number[]>();
+    if (this.cidKeyed) {
+      // The ROS entry marks a font as CID-keyed and must come first.
+      // With the ordering "Identity", CIDs have no predefined meaning.
+      topDict.set(CffOperators.ros, [this.addNewString('Adobe'), this.addNewString('Identity'), 0]);
+      topDict.set(CffOperators.cidCount, [this.numGlyphs]);
+    }
+    for (const [operator, operands] of this.table.topDict) {
+      topDict.set(operator, operands);
+    }
+    // In a CID-keyed table, the font DICT refers to the Private DICT
+    if (this.cidKeyed) topDict.delete(CffOperators.private);
     // OpenType fonts do not use the encoding, so its data is not copied
     topDict.delete(CffOperators.encoding);
     // The unique IDs identify the original font, not a modified one
@@ -410,11 +504,20 @@ export class CffTableBuilder extends TableBuilder {
     return newId;
   }
 
+  /** Includes a string that is not part of the existing table. */
+  private addNewString(text: string): number {
+    this.strings.push(new DataView(new TextEncoder().encode(text).buffer));
+    return NUM_STANDARD_STRINGS + this.strings.length - 1;
+  }
+
   private addOffsets(dict: CffDict, layout: CffLayout): CffDict {
     const topDict = new Map(dict);
     topDict.set(CffOperators.charset, [layout.charset]);
     topDict.set(CffOperators.charStrings, [layout.charStrings]);
-    if (this.table.privateDict) {
+    if (this.cidKeyed) {
+      topDict.set(CffOperators.fdArray, [layout.fdArray]);
+      topDict.set(CffOperators.fdSelect, [layout.fdSelect]);
+    } else if (this.table.privateDict) {
       topDict.set(CffOperators.private, [layout.privateSize, layout.private]);
     }
     return topDict;

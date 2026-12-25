@@ -1,7 +1,13 @@
 export { type BoundingBox, Font, type FontStyle, type FontType } from './font.ts';
 export { FontTables, type TableTag } from './font-tables.ts';
 export { type GlyphRun, type ShapedGlyph } from './glyph-run.ts';
-export { createSubset, type SubsetOptions, type SubsetResult } from './subset.ts';
+export {
+  type CffSubsetTableResult,
+  createCffSubsetTable,
+  createSubset,
+  type SubsetOptions,
+  type SubsetResult,
+} from './subset.ts';
 export { readTableRecord, type TableRecord } from './table-records.ts';
 export { CffTable } from './tables/cff.ts';
 export { type CmapSubtable, CmapTable, type EncodingRecord } from './tables/cmap.ts';

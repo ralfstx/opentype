@@ -138,6 +138,9 @@ const { fontData, glyphIdMapping } = createSubset(font, glyphIds);
 await writeFile('subset.otf', fontData);
 ```
 
+For fonts with CFF outlines, `createCffSubsetTable` returns only the
+subset `CFF ` table, in CID-keyed form, instead of a font file.
+
 ## Supported Features
 
 The library focuses on what is needed to use fonts in PDF documents:
