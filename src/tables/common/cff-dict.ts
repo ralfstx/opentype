@@ -6,6 +6,8 @@ import { type DataWriter } from '../../data-writer.ts';
  * start with the escape byte 12, are represented as `0x0c00 | byte2`.
  */
 export const CffOperators = {
+  uniqueId: 13,
+  xuid: 14,
   charset: 15,
   encoding: 16,
   charStrings: 17,

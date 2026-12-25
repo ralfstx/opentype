@@ -1,6 +1,8 @@
 import { DataReader, subDataView } from '../data-reader.ts';
-import { type CffDict, CffOperators, readCffDict } from './common/cff-dict.ts';
-import { CffIndex } from './common/cff-index.ts';
+import { DataWriter } from '../data-writer.ts';
+import { TableBuilder } from '../table-builder.ts';
+import { type CffDict, CffOperators, readCffDict, writeCffDict } from './common/cff-dict.ts';
+import { CffIndex, writeCffIndex } from './common/cff-index.ts';
 
 // String IDs of the predefined charsets as ranges, see appendix C of the
 // CFF specification (Adobe TN #5176)
@@ -67,6 +69,9 @@ export class CffTable {
   /** The PostScript name of the font. */
   readonly fontName: string;
 
+  /** The Name INDEX, which contains the name of the font. */
+  readonly names: CffIndex;
+
   /** The Top DICT with the font-level entries. */
   readonly topDict: CffDict;
 
@@ -105,19 +110,19 @@ export class CffTable {
     const headerSize = reader.readUint8();
 
     // The header is followed by four INDEX structures in a fixed order
-    const names = CffIndex.read(data, headerSize);
-    const topDicts = CffIndex.read(data, headerSize + names.byteLength);
-    this.strings = CffIndex.read(data, headerSize + names.byteLength + topDicts.byteLength);
+    this.names = CffIndex.read(data, headerSize);
+    const topDicts = CffIndex.read(data, headerSize + this.names.byteLength);
+    this.strings = CffIndex.read(data, headerSize + this.names.byteLength + topDicts.byteLength);
     this.globalSubrs = CffIndex.read(
       data,
-      headerSize + names.byteLength + topDicts.byteLength + this.strings.byteLength,
+      headerSize + this.names.byteLength + topDicts.byteLength + this.strings.byteLength,
     );
 
     // CFF data in OpenType fonts must contain exactly one font
-    if (names.count !== 1 || topDicts.count !== 1) {
+    if (this.names.count !== 1 || topDicts.count !== 1) {
       throw new Error('CFF table must contain exactly one font');
     }
-    this.fontName = new DataReader(names.get(0)).readAscii(names.get(0).byteLength);
+    this.fontName = new DataReader(this.names.get(0)).readAscii(this.names.get(0).byteLength);
     this.topDict = readCffDict(topDicts.get(0));
 
     const charstringType = this.topDict.get(CffOperators.charstringType)?.[0] ?? 2;
@@ -160,7 +165,11 @@ export class CffTable {
    * are stored per font DICT.
    */
   get isCidKeyed(): boolean {
-    return this.topDict.has(CffOperators.ros);
+    // Only fonts with a ROS entry are valid CID-keyed fonts, but a font
+    // that has font DICTs without it must not be taken for a name-keyed one
+    return [CffOperators.ros, CffOperators.fdArray, CffOperators.fdSelect].some((operator) =>
+      this.topDict.has(operator),
+    );
   }
 
   /** Returns the charstring of the given glyph. */
@@ -170,6 +179,130 @@ export class CffTable {
     }
     return this.charStrings.get(glyphId);
   }
+}
+
+// Entries whose values depend on the layout of the table. They are
+// written with a fixed size, so that their values do not affect the layout.
+const TOP_DICT_OFFSETS = new Set<number>([CffOperators.charset, CffOperators.charStrings, CffOperators.private]);
+const PRIVATE_DICT_OFFSETS = new Set<number>([CffOperators.subrs]);
+
+type CffLayout = { charset: number; charStrings: number; private: number; privateSize: number };
+
+/**
+ * Builds a 'CFF ' table that contains only the given glyphs of an
+ * existing table.
+ *
+ * The charstrings are copied unchanged, together with all subroutines
+ * and strings, whether they are used by the given glyphs or not.
+ */
+export class CffTableBuilder extends TableBuilder {
+  private readonly table: CffTable;
+  private readonly glyphIds: readonly number[];
+
+  /**
+   * @param table The table to take the glyphs from
+   * @param glyphIds The IDs of the glyphs to include, in the order of
+   * their new glyph IDs. The first one must be 0, the `.notdef` glyph.
+   */
+  constructor(table: CffTable, glyphIds: readonly number[]) {
+    super('CFF ');
+    if (table.isCidKeyed) {
+      throw new Error('CID-keyed CFF fonts are not supported');
+    }
+    if (glyphIds[0] !== 0) {
+      throw new Error('The first glyph must be the .notdef glyph (ID 0)');
+    }
+    for (const glyphId of glyphIds) {
+      if (!Number.isInteger(glyphId) || glyphId < 0 || glyphId >= table.numGlyphs) {
+        throw new RangeError(`Glyph ID out of range: ${glyphId}`);
+      }
+    }
+    if (new Set(glyphIds).size !== glyphIds.length) {
+      throw new Error('Glyph IDs must be unique');
+    }
+    this.table = table;
+    this.glyphIds = [...glyphIds];
+  }
+
+  /** The number of glyphs in the built table. */
+  get numGlyphs(): number {
+    return this.glyphIds.length;
+  }
+
+  writeTable(writer: DataWriter): void {
+    // The Top DICT contains offsets to parts that follow it. Since these
+    // offsets have a fixed size, a first pass with dummy values yields
+    // the real ones.
+    const layout = this.write(new DataWriter(), { charset: 0, charStrings: 0, private: 0, privateSize: 0 });
+    this.write(writer, layout);
+  }
+
+  private write(writer: DataWriter, layout: CffLayout): CffLayout {
+    const { table } = this;
+    const start = writer.position;
+
+    writer.writeUint8(1); // major version
+    writer.writeUint8(0); // minor version
+    writer.writeUint8(4); // header size
+    writer.writeUint8(4); // offset size
+    writer.writeData(table.names.data);
+    writeCffIndex(writer, [encodeDict(this.createTopDict(layout), TOP_DICT_OFFSETS)]);
+    writer.writeData(table.strings.data);
+    writer.writeData(table.globalSubrs.data);
+
+    const charset = writer.position - start;
+    writer.writeUint8(0); // format
+    for (const glyphId of this.glyphIds.slice(1)) {
+      writer.writeUint16(table.charset[glyphId]);
+    }
+
+    const charStrings = writer.position - start;
+    writeCffIndex(
+      writer,
+      this.glyphIds.map((glyphId) => table.readCharString(glyphId)),
+    );
+
+    const privateOffset = writer.position - start;
+    const privateDict = this.createPrivateDict();
+    if (privateDict) {
+      writer.writeData(privateDict);
+      // The local subroutines directly follow the Private DICT
+      if (table.localSubrs) writer.writeData(table.localSubrs.data);
+    }
+
+    return { charset, charStrings, private: privateOffset, privateSize: privateDict?.byteLength ?? 0 };
+  }
+
+  private createTopDict(layout: CffLayout): CffDict {
+    const topDict = new Map(this.table.topDict);
+    // OpenType fonts do not use the encoding, so its data is not copied
+    topDict.delete(CffOperators.encoding);
+    // The unique IDs identify the original font, not a modified one
+    topDict.delete(CffOperators.uniqueId);
+    topDict.delete(CffOperators.xuid);
+    topDict.set(CffOperators.charset, [layout.charset]);
+    topDict.set(CffOperators.charStrings, [layout.charStrings]);
+    if (this.table.privateDict) {
+      topDict.set(CffOperators.private, [layout.privateSize, layout.private]);
+    }
+    return topDict;
+  }
+
+  private createPrivateDict(): DataView | undefined {
+    const { privateDict, localSubrs } = this.table;
+    if (!privateDict) return undefined;
+    if (!localSubrs) return encodeDict(privateDict);
+    // The offset of the local subroutines is the size of the Private
+    // DICT, which does not depend on the value of the offset
+    const size = encodeDict(new Map(privateDict).set(CffOperators.subrs, [0]), PRIVATE_DICT_OFFSETS).byteLength;
+    return encodeDict(new Map(privateDict).set(CffOperators.subrs, [size]), PRIVATE_DICT_OFFSETS);
+  }
+}
+
+function encodeDict(dict: CffDict, fixedSizeOperators?: ReadonlySet<number>): DataView {
+  const writer = new DataWriter();
+  writeCffDict(writer, dict, fixedSizeOperators);
+  return writer.getData();
 }
 
 /**

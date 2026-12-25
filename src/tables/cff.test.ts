@@ -2,9 +2,10 @@ import { readFile } from 'node:fs/promises';
 
 import { beforeAll, describe, expect, it } from 'vitest';
 
+import { DataWriter } from '../data-writer.ts';
 import { Font } from '../font.ts';
 import { fromHexString, toHexString } from '../test-utils.ts';
-import { CffTable } from './cff.ts';
+import { CffTable, CffTableBuilder } from './cff.ts';
 import { CffOperators } from './common/cff-dict.ts';
 
 describe('CffTable', () => {
@@ -106,6 +107,14 @@ describe('CffTable', () => {
       const table = CffTable.read(createCffData({ topDictPrefix: '8b 8b 8b 0c 1e' })); // 0 0 0 ROS
 
       expect(table.isCidKeyed).toBe(true);
+    });
+
+    it('treats fonts with font DICTs but without ROS entry as CID-keyed', () => {
+      const withFdArray = CffTable.read(createCffData({ topDictPrefix: '8b 0c 24' })); // 0 FDArray
+      const withFdSelect = CffTable.read(createCffData({ topDictPrefix: '8b 0c 25' })); // 0 FDSelect
+
+      expect(withFdArray.isCidKeyed).toBe(true);
+      expect(withFdSelect.isCidKeyed).toBe(true);
     });
 
     it('respects the header size', () => {
@@ -266,6 +275,217 @@ describe('CffTable', () => {
     });
   });
 });
+
+describe('CffTableBuilder', () => {
+  const parts = {
+    strings: ['41 42'],
+    globalSubrs: ['0b', '0e 0b'],
+    charStrings: ['0e', '8b 0e', '8c 8d 0e'],
+    charset: ['00', '00 05 01 87'], // string IDs 5 and 391
+    privateDict: '8b 14', // 0 defaultWidthX
+    localSubrs: ['0b', '8b 0b'],
+  };
+
+  it('writes only the given glyphs', () => {
+    const table = CffTable.read(createCffData(parts));
+
+    const result = build(table, [0, 2]);
+
+    expect(result.numGlyphs).toBe(2);
+    expect(toHexString(result.readCharString(0))).toBe('0e');
+    expect(toHexString(result.readCharString(1))).toBe('8c 8d 0e');
+    expect(result.charset).toEqual([0, 391]);
+  });
+
+  it('writes the glyphs in the given order', () => {
+    const table = CffTable.read(createCffData(parts));
+
+    const result = build(table, [0, 2, 1]);
+
+    expect(toHexString(result.readCharString(1))).toBe('8c 8d 0e');
+    expect(toHexString(result.readCharString(2))).toBe('8b 0e');
+    expect(result.charset).toEqual([0, 391, 5]);
+  });
+
+  it('copies a font name with non-ASCII bytes unchanged', () => {
+    const table = CffTable.read(createCffData({ ...parts, names: ['41 80 e9 42'] }));
+
+    const result = build(table, [0]);
+
+    expect(toHexString(result.names.get(0))).toBe('41 80 e9 42');
+  });
+
+  it('copies the font name, strings, and subroutines', () => {
+    const table = CffTable.read(createCffData(parts));
+
+    const result = build(table, [0]);
+
+    expect(result.fontName).toBe('Test');
+    expect(toHexString(result.strings.data)).toBe(toHexString(table.strings.data));
+    expect(toHexString(result.globalSubrs.data)).toBe(toHexString(table.globalSubrs.data));
+    expect(toHexString(result.localSubrs!.data)).toBe(toHexString(table.localSubrs!.data));
+  });
+
+  it('copies the Private DICT', () => {
+    const table = CffTable.read(createCffData(parts));
+
+    const result = build(table, [0]);
+
+    expect(result.privateDict?.get(20)).toEqual([0]); // defaultWidthX
+  });
+
+  it('supports a Private DICT without local subroutines', () => {
+    const table = CffTable.read(createCffData({ ...parts, localSubrs: undefined }));
+
+    const result = build(table, [0]);
+
+    expect([...result.privateDict!]).toEqual([[20, [0]]]);
+    expect(result.localSubrs).toBeUndefined();
+  });
+
+  it('supports a font without Private DICT', () => {
+    const table = CffTable.read(createCffData({ topDictEntries: { private: '' } }));
+
+    const result = build(table, [0]);
+
+    expect(result.privateDict).toBeUndefined();
+  });
+
+  it('copies other entries of the Top DICT', () => {
+    const topDictPrefix = '8b 8c 8d 8e 05'; // 0 1 2 3 FontBBox
+    const table = CffTable.read(createCffData({ ...parts, topDictPrefix }));
+
+    const result = build(table, [0]);
+
+    expect(result.topDict.get(5)).toEqual([0, 1, 2, 3]);
+  });
+
+  it('omits the encoding and the unique IDs', () => {
+    const topDictPrefix = [
+      '8c 10', // 1 Encoding
+      '8b 0d', // 0 UniqueID
+      '8b 8c 0e', // 0 1 XUID
+    ].join('');
+    const table = CffTable.read(createCffData({ ...parts, topDictPrefix }));
+
+    const result = build(table, [0]);
+
+    expect([...result.topDict.keys()]).toEqual([15, 17, 18]); // charset, CharStrings, Private
+  });
+
+  it('writes a charset for fonts without charset entry', () => {
+    const table = CffTable.read(createCffData({ charStrings: ['0e', '0e', '0e'], topDictEntries: { charset: '' } }));
+
+    const result = build(table, [0, 2]);
+
+    expect(result.topDict.has(15)).toBe(true);
+    expect(result.charset).toEqual([0, 2]);
+  });
+
+  it('writes an explicit charset for fonts with a predefined charset', () => {
+    const table = CffTable.read(createCffData({ charStrings: ['0e', '0e', '0e', '0e'], charset: 1 }));
+
+    const result = build(table, [0, 3]);
+
+    expect(result.charset).toEqual([0, 230]);
+  });
+
+  it('writes the table at the current position', () => {
+    const table = CffTable.read(createCffData(parts));
+    const writer = new DataWriter();
+    writer.writeBytes([0xff, 0xff, 0xff]);
+
+    new CffTableBuilder(table, [0, 2]).writeTable(writer);
+
+    const data = writer.getData();
+    const result = CffTable.read(new DataView(data.buffer, data.byteOffset + 3, data.byteLength - 3));
+    expect(result.numGlyphs).toBe(2);
+    expect(toHexString(result.localSubrs!.get(1))).toBe('8b 0b');
+  });
+
+  it('provides the number of glyphs', () => {
+    const table = CffTable.read(createCffData(parts));
+
+    expect(new CffTableBuilder(table, [0, 2]).numGlyphs).toBe(2);
+  });
+
+  it('throws for CID-keyed fonts', () => {
+    const table = CffTable.read(createCffData({ topDictPrefix: '8b 8b 8b 0c 1e' })); // 0 0 0 ROS
+
+    expect(() => new CffTableBuilder(table, [0])).toThrow('CID-keyed CFF fonts are not supported');
+  });
+
+  it('throws if the first glyph is not the .notdef glyph', () => {
+    const table = CffTable.read(createCffData(parts));
+
+    expect(() => new CffTableBuilder(table, [1, 0])).toThrow('The first glyph must be the .notdef glyph (ID 0)');
+    expect(() => new CffTableBuilder(table, [])).toThrow('The first glyph must be the .notdef glyph (ID 0)');
+  });
+
+  it('throws for a glyph ID out of range', () => {
+    const table = CffTable.read(createCffData(parts));
+
+    expect(() => new CffTableBuilder(table, [0, 3])).toThrow('Glyph ID out of range: 3');
+  });
+
+  it('throws for duplicate glyph IDs', () => {
+    const table = CffTable.read(createCffData(parts));
+
+    expect(() => new CffTableBuilder(table, [0, 1, 1])).toThrow('Glyph IDs must be unique');
+  });
+
+  describe('with Source Sans 3', () => {
+    let font: Font;
+    let table: CffTable;
+
+    beforeAll(async () => {
+      const fileName = new URL('../../fonts/source-sans/SourceSans3-Regular.otf', import.meta.url).pathname;
+      font = Font.fromData(await readFile(fileName));
+      table = font.tables.CFF!;
+    });
+
+    it('builds a table with a few glyphs', () => {
+      const glyphIds = [0, ...[...'Helo'].map((char) => font.glyphMapping.get(char.codePointAt(0)!)!)];
+
+      const result = build(table, glyphIds);
+
+      expect(result.fontName).toBe(table.fontName);
+      expect(result.numGlyphs).toBe(5);
+      expect(result.charset).toEqual([0, 41, 70, 77, 80]); // .notdef H e l o
+      glyphIds.forEach((glyphId, index) => {
+        expect(toHexString(result.readCharString(index))).toBe(toHexString(table.readCharString(glyphId)));
+      });
+      expect(result.globalSubrs.count).toBe(table.globalSubrs.count);
+      expect(result.localSubrs?.count).toBe(table.localSubrs?.count);
+    });
+
+    it('keeps the entries of the DICTs except for offsets', () => {
+      const withoutOffsets = (dict: ReadonlyMap<number, readonly number[]>, offsets: number[]) =>
+        [...dict].filter(([operator]) => !offsets.includes(operator));
+
+      const result = build(table, [0, 1, 2]);
+
+      expect(withoutOffsets(result.topDict, [15, 17, 18])).toEqual(withoutOffsets(table.topDict, [15, 17, 18]));
+      expect(withoutOffsets(result.privateDict!, [19])).toEqual(withoutOffsets(table.privateDict!, [19]));
+    });
+
+    it('builds an equivalent table with all glyphs', () => {
+      const glyphIds = Array.from({ length: table.numGlyphs }, (_, glyphId) => glyphId);
+
+      const result = build(table, glyphIds);
+
+      expect(result.charset).toEqual(table.charset);
+      expect(toHexString(result.charStrings.data)).toBe(toHexString(table.charStrings.data));
+      expect(toHexString(result.localSubrs!.data)).toBe(toHexString(table.localSubrs!.data));
+    });
+  });
+});
+
+function build(table: CffTable, glyphIds: number[]): CffTable {
+  const writer = new DataWriter();
+  new CffTableBuilder(table, glyphIds).writeTable(writer);
+  return CffTable.read(writer.getData());
+}
 
 type CffParts = {
   header?: string;
