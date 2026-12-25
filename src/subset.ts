@@ -43,6 +43,10 @@ export type SubsetResult = {
  * The resulting font will include glyph ID 0 (.notdef) automatically, plus
  * all glyphs that the glyphs in the subset are built from.
  *
+ * The glyphs of the subset are in a fixed order: the .notdef glyph,
+ * then the requested glyphs in the given order, each of them once, and
+ * then the glyphs that these are built from.
+ *
  * Fonts with TrueType outlines (`glyf` table) and with CFF outlines
  * (`CFF ` table) are supported, except for CID-keyed CFF fonts. The
  * subset has the same type of outlines as the given font.
@@ -149,7 +153,8 @@ export type CffSubsetTableResult = {
 
 /**
  * Creates a CID-keyed subset of the `CFF ` table of the given font,
- * containing only the specified glyphs and glyph ID 0 (.notdef).
+ * containing only the specified glyphs and glyph ID 0 (.notdef). The
+ * glyphs are in the same order as in `createSubset`.
  *
  * The result is the bare table, not a font file. In this table, the
  * glyphs have no names, but CIDs that equal their new glyph IDs. This
@@ -197,22 +202,22 @@ function createRemappedCmap(
 }
 
 /**
- * Collects all glyphs needed for the subset, including:
- * - The .notdef glyph (ID 0)
- * - All requested glyphs
- * - All glyphs referenced by composite glyphs
+ * Collects the glyphs needed for the subset of a font with TrueType
+ * outlines: the .notdef glyph (ID 0), the requested glyphs, and the
+ * glyphs that composite glyphs refer to.
  */
 function collectSubsetGlyphs(glyfTable: GlyfTable, requestedGlyphIds: number[]): number[] {
-  const result = new Set<number>();
-
-  // Always include .notdef glyph (ID 0)
-  const glyphIdsToProcess = new Set([0, ...requestedGlyphIds]);
-
-  for (const glyphId of glyphIdsToProcess) {
-    addGlyphWithDependencies(glyfTable, glyphId, result);
+  const result = new Set([0, ...requestedGlyphIds]);
+  // The loop also visits the glyphs that are added to the set on the way
+  for (const glyphId of result) {
+    const glyph = glyfTable.readGlyph(glyphId);
+    if (glyph.type === 'composite') {
+      for (const referencedId of glyph.glyphIds) {
+        result.add(referencedId);
+      }
+    }
   }
-
-  return Array.from(result.keys());
+  return [...result];
 }
 
 /**
@@ -229,31 +234,6 @@ function collectCffSubsetGlyphs(cffTable: CffTable, requestedGlyphIds: number[])
     }
   }
   return [...result];
-}
-
-/**
- * Recursively adds a glyph and its dependencies (for composite glyphs) to the result set.
- */
-function addGlyphWithDependencies(glyfTable: GlyfTable, glyphId: number, result: Set<number>, depth = 0): void {
-  const maxDepth = 16;
-  if (depth > maxDepth) {
-    throw new Error(`Glyph reference depth exceeds maximum of ${maxDepth}`);
-  }
-
-  if (result.has(glyphId)) {
-    return;
-  }
-
-  const glyph = glyfTable.readGlyph(glyphId);
-
-  // For composite glyphs, add referenced glyphs first to ensure proper ordering
-  if (glyph.type === 'composite') {
-    for (const referencedId of glyph.glyphIds) {
-      addGlyphWithDependencies(glyfTable, referencedId, result, depth + 1);
-    }
-  }
-
-  result.add(glyphId);
 }
 
 function subsetHeadTable(headTable: HeadTable): HeadTableBuilder {

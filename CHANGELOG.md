@@ -28,6 +28,13 @@
   substitution was applied. Also, a lookup shared by several features
   was applied more than once.
 
+### Changed
+
+- `createSubset` keeps the order of the requested glyphs: the `.notdef`
+  glyph comes first, then the requested glyphs, and then the glyphs
+  that these are built from. This makes the new glyph IDs predictable,
+  so that they can be assigned before the subset is created.
+
 ## 0.4.0 - 2026-10-18
 
 ### Added

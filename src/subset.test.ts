@@ -74,6 +74,34 @@ describe('createSubset', () => {
     }
   });
 
+  it('keeps the order of the requested glyphs', () => {
+    const glyphIds = [...'olleH'].map((char) => font.glyphMapping.get(char.codePointAt(0)!)!);
+
+    const { glyphIdMapping } = createSubset(font, [...glyphIds, 0]);
+
+    // .notdef comes first, the second "l" does not get another ID
+    expect(glyphIds.map((glyphId) => glyphIdMapping.get(glyphId))).toEqual([1, 2, 2, 3, 4]);
+    expect(glyphIdMapping.get(0)).toBe(0);
+  });
+
+  it('places the parts of composite glyphs after the requested glyphs', () => {
+    const [glyphEacute, glyphE, glyphX] = [...'éex'].map((char) => font.glyphMapping.get(char.codePointAt(0)!)!);
+    const parts = font.tables.glyf!.readGlyph(glyphEacute);
+
+    const { fontData, glyphIdMapping } = createSubset(font, [glyphEacute, glyphX, glyphE]);
+
+    expect(parts).toMatchObject({ type: 'composite', glyphIds: [glyphE, expect.any(Number)] });
+    expect([...glyphIdMapping]).toEqual([
+      [glyphEacute, 1],
+      [glyphX, 2],
+      [glyphE, 3],
+    ]);
+    const subset = Font.fromData(fontData);
+    expect(subset.numGlyphs).toBe(5);
+    // The accent was not requested, so it is the last glyph
+    expect(subset.tables.glyf!.readGlyph(1)).toMatchObject({ type: 'composite', glyphIds: [3, 4] });
+  });
+
   it('returns font data that can be parsed again', () => {
     const glyphIds = [...'Hello World'].map((char) => font.glyphMapping.get(char.codePointAt(0)!)!);
 
