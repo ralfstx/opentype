@@ -307,6 +307,57 @@ describe('CffTableBuilder', () => {
     expect(result.charset).toEqual([0, 391, 5]);
   });
 
+  it('includes only the strings in use, with new string IDs', () => {
+    const table = CffTable.read(
+      createCffData({
+        strings: ['41', '42', '43', '44'], // string IDs 391 to 394
+        topDictPrefix: 'f8 1c 02', // 392 FullName
+        charStrings: ['0e', '0e', '0e'],
+        charset: ['00', '01 8a 01 87'], // string IDs 394 and 391
+      }),
+    );
+
+    const result = build(table, [0, 1]);
+
+    expect(result.strings.count).toBe(2);
+    expect(toHexString(result.strings.get(0))).toBe('42');
+    expect(toHexString(result.strings.get(1))).toBe('44');
+    expect(result.topDict.get(2)).toEqual([391]);
+    expect(result.charset).toEqual([0, 392]);
+  });
+
+  it('includes a string only once', () => {
+    const table = CffTable.read(
+      createCffData({
+        strings: ['41'],
+        topDictPrefix: 'f8 1b 02 f8 1b 03', // 391 FullName, 391 FamilyName
+        charStrings: ['0e', '0e'],
+        charset: ['00', '01 87'], // string ID 391
+      }),
+    );
+
+    const result = build(table, [0, 1]);
+
+    expect(result.strings.count).toBe(1);
+    expect(result.topDict.get(2)).toEqual([391]);
+    expect(result.topDict.get(3)).toEqual([391]);
+    expect(result.charset).toEqual([0, 391]);
+  });
+
+  it('throws for a string ID without string', () => {
+    const table = CffTable.read(createCffData({ ...parts, strings: [] }));
+
+    expect(() => new CffTableBuilder(table, [0, 2])).toThrow('Invalid string ID: 391');
+  });
+
+  it('throws for an invalid string ID in the Top DICT', () => {
+    const negative = CffTable.read(createCffData({ ...parts, topDictPrefix: '86 02' })); // -5 FullName
+    const fractional = CffTable.read(createCffData({ ...parts, topDictPrefix: '1e 1a 5f 02' })); // 1.5 FullName
+
+    expect(() => new CffTableBuilder(negative, [0])).toThrow('Invalid string ID: -5');
+    expect(() => new CffTableBuilder(fractional, [0])).toThrow('Invalid string ID: 1.5');
+  });
+
   it('copies a font name with non-ASCII bytes unchanged', () => {
     const table = CffTable.read(createCffData({ ...parts, names: ['41 80 e9 42'] }));
 
@@ -315,13 +366,12 @@ describe('CffTableBuilder', () => {
     expect(toHexString(result.names.get(0))).toBe('41 80 e9 42');
   });
 
-  it('copies the font name, strings, and subroutines', () => {
+  it('copies the font name and the subroutines', () => {
     const table = CffTable.read(createCffData(parts));
 
     const result = build(table, [0]);
 
     expect(result.fontName).toBe('Test');
-    expect(toHexString(result.strings.data)).toBe(toHexString(table.strings.data));
     expect(toHexString(result.globalSubrs.data)).toBe(toHexString(table.globalSubrs.data));
     expect(toHexString(result.localSubrs!.data)).toBe(toHexString(table.localSubrs!.data));
   });
@@ -459,14 +509,27 @@ describe('CffTableBuilder', () => {
       expect(result.localSubrs?.count).toBe(table.localSubrs?.count);
     });
 
-    it('keeps the entries of the DICTs except for offsets', () => {
-      const withoutOffsets = (dict: ReadonlyMap<number, readonly number[]>, offsets: number[]) =>
-        [...dict].filter(([operator]) => !offsets.includes(operator));
+    it('includes the names of the glyphs and the strings of the Top DICT', () => {
+      const glyphId = table.charset.findIndex((stringId) => getString(table, stringId) === 'f_f');
+
+      const result = build(table, [0, glyphId]);
+
+      expect(getString(result, result.charset[1])).toBe('f_f');
+      expect(getString(result, result.topDict.get(3)![0])).toBe('Source Sans 3'); // FamilyName
+      // version, Notice, Copyright, FamilyName, Weight, and one glyph name
+      expect(result.strings.count).toBe(6);
+      expect(table.strings.count).toBe(2250);
+    });
+
+    it('keeps the entries of the DICTs except for offsets and string IDs', () => {
+      const without = (dict: ReadonlyMap<number, readonly number[]>, operators: number[]) =>
+        [...dict].filter(([operator]) => !operators.includes(operator));
+      const others = [0, 1, 3, 4, 0x0c00, 15, 17, 18]; // strings, charset, CharStrings, Private
 
       const result = build(table, [0, 1, 2]);
 
-      expect(withoutOffsets(result.topDict, [15, 17, 18])).toEqual(withoutOffsets(table.topDict, [15, 17, 18]));
-      expect(withoutOffsets(result.privateDict!, [19])).toEqual(withoutOffsets(table.privateDict!, [19]));
+      expect(without(result.topDict, others)).toEqual(without(table.topDict, others));
+      expect(without(result.privateDict!, [19])).toEqual(without(table.privateDict!, [19]));
     });
 
     it('builds an equivalent table with all glyphs', () => {
@@ -474,12 +537,21 @@ describe('CffTableBuilder', () => {
 
       const result = build(table, glyphIds);
 
-      expect(result.charset).toEqual(table.charset);
+      const names = (cff: CffTable) => cff.charset.map((stringId) => getString(cff, stringId));
+      expect(names(result)).toEqual(names(table));
+      expect(result.strings.count).toBe(table.strings.count);
       expect(toHexString(result.charStrings.data)).toBe(toHexString(table.charStrings.data));
       expect(toHexString(result.localSubrs!.data)).toBe(toHexString(table.localSubrs!.data));
     });
   });
 });
+
+/** Returns the string with the given ID, or the ID itself for standard strings. */
+function getString(table: CffTable, stringId: number): string | number {
+  if (stringId < 391) return stringId;
+  const data = table.strings.get(stringId - 391);
+  return new TextDecoder('ascii').decode(data);
+}
 
 function build(table: CffTable, glyphIds: number[]): CffTable {
   const writer = new DataWriter();

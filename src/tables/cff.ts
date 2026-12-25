@@ -186,18 +186,41 @@ export class CffTable {
 const TOP_DICT_OFFSETS = new Set<number>([CffOperators.charset, CffOperators.charStrings, CffOperators.private]);
 const PRIVATE_DICT_OFFSETS = new Set<number>([CffOperators.subrs]);
 
+// Entries of the Top DICT whose values are string IDs
+const TOP_DICT_STRINGS: readonly number[] = [
+  CffOperators.version,
+  CffOperators.notice,
+  CffOperators.fullName,
+  CffOperators.familyName,
+  CffOperators.weight,
+  CffOperators.copyright,
+  CffOperators.postScript,
+  CffOperators.baseFontName,
+  CffOperators.fontName,
+];
+
+// String IDs below this number refer to the standard strings, which are
+// not stored in the font
+const NUM_STANDARD_STRINGS = 391;
+
 type CffLayout = { charset: number; charStrings: number; private: number; privateSize: number };
 
 /**
  * Builds a 'CFF ' table that contains only the given glyphs of an
  * existing table.
  *
- * The charstrings are copied unchanged, together with all subroutines
- * and strings, whether they are used by the given glyphs or not.
+ * The charstrings are copied unchanged, together with all subroutines,
+ * whether they are used by the given glyphs or not. Of the strings,
+ * only those in use are included, e.g. the names of the given glyphs.
  */
 export class CffTableBuilder extends TableBuilder {
   private readonly table: CffTable;
   private readonly glyphIds: readonly number[];
+  private readonly topDict: CffDict;
+  private readonly charset: readonly number[];
+  // The strings in use, in the order of their new string IDs
+  private readonly strings: DataView[] = [];
+  private readonly stringIds = new Map<number, number>();
 
   /**
    * @param table The table to take the glyphs from
@@ -222,6 +245,8 @@ export class CffTableBuilder extends TableBuilder {
     }
     this.table = table;
     this.glyphIds = [...glyphIds];
+    this.topDict = this.createTopDict();
+    this.charset = glyphIds.map((glyphId) => this.addString(table.charset[glyphId]));
   }
 
   /** The number of glyphs in the built table. */
@@ -246,14 +271,14 @@ export class CffTableBuilder extends TableBuilder {
     writer.writeUint8(4); // header size
     writer.writeUint8(4); // offset size
     writer.writeData(table.names.data);
-    writeCffIndex(writer, [encodeDict(this.createTopDict(layout), TOP_DICT_OFFSETS)]);
-    writer.writeData(table.strings.data);
+    writeCffIndex(writer, [encodeDict(this.addOffsets(this.topDict, layout), TOP_DICT_OFFSETS)]);
+    writeCffIndex(writer, this.strings);
     writer.writeData(table.globalSubrs.data);
 
     const charset = writer.position - start;
     writer.writeUint8(0); // format
-    for (const glyphId of this.glyphIds.slice(1)) {
-      writer.writeUint16(table.charset[glyphId]);
+    for (const stringId of this.charset.slice(1)) {
+      writer.writeUint16(stringId);
     }
 
     const charStrings = writer.position - start;
@@ -273,13 +298,46 @@ export class CffTableBuilder extends TableBuilder {
     return { charset, charStrings, private: privateOffset, privateSize: privateDict?.byteLength ?? 0 };
   }
 
-  private createTopDict(layout: CffLayout): CffDict {
+  private createTopDict(): CffDict {
     const topDict = new Map(this.table.topDict);
     // OpenType fonts do not use the encoding, so its data is not copied
     topDict.delete(CffOperators.encoding);
     // The unique IDs identify the original font, not a modified one
     topDict.delete(CffOperators.uniqueId);
     topDict.delete(CffOperators.xuid);
+    for (const operator of TOP_DICT_STRINGS) {
+      const operands = topDict.get(operator);
+      if (operands) {
+        topDict.set(
+          operator,
+          operands.map((stringId) => this.addString(stringId)),
+        );
+      }
+    }
+    return topDict;
+  }
+
+  /**
+   * Includes the string with the given ID in the built table and returns
+   * its new ID.
+   */
+  private addString(stringId: number): number {
+    const index = stringId - NUM_STANDARD_STRINGS;
+    if (!Number.isInteger(stringId) || stringId < 0 || index >= this.table.strings.count) {
+      throw new Error(`Invalid string ID: ${stringId}`);
+    }
+    if (index < 0) return stringId;
+    let newId = this.stringIds.get(stringId);
+    if (newId === undefined) {
+      newId = NUM_STANDARD_STRINGS + this.strings.length;
+      this.strings.push(this.table.strings.get(index));
+      this.stringIds.set(stringId, newId);
+    }
+    return newId;
+  }
+
+  private addOffsets(dict: CffDict, layout: CffLayout): CffDict {
+    const topDict = new Map(dict);
     topDict.set(CffOperators.charset, [layout.charset]);
     topDict.set(CffOperators.charStrings, [layout.charStrings]);
     if (this.table.privateDict) {
