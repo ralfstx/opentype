@@ -7,6 +7,7 @@ import { Font } from '../font.ts';
 import { fromHexString, toHexString } from '../test-utils.ts';
 import { CffTable, CffTableBuilder } from './cff.ts';
 import { CffOperators } from './common/cff-dict.ts';
+import { type CffIndex } from './common/cff-index.ts';
 
 describe('CffTable', () => {
   describe('read', () => {
@@ -391,14 +392,90 @@ describe('CffTableBuilder', () => {
     expect(toHexString(result.names.get(0))).toBe('41 80 e9 42');
   });
 
-  it('copies the font name and the subroutines', () => {
+  it('copies the font name', () => {
     const table = CffTable.read(createCffData(parts));
 
     const result = build(table, [0]);
 
     expect(result.fontName).toBe('Test');
-    expect(toHexString(result.globalSubrs.data)).toBe(toHexString(table.globalSubrs.data));
-    expect(toHexString(result.localSubrs!.data)).toBe(toHexString(table.localSubrs!.data));
+  });
+
+  describe('subroutines', () => {
+    const subrParts = {
+      // Glyph 1 calls local subroutine 0, glyph 2 calls global subroutine 1
+      charStrings: ['0e', '20 0a 0e', '21 1d 0e'],
+      charset: ['00', '00 01 00 02'],
+      // Local subroutine 0 calls global subroutine 2
+      localSubrs: ['22 1d 0b', '8b 0b'],
+      globalSubrs: ['0b', '8c 0b', '8d 0b'],
+    };
+    const subrs = (index: CffIndex | undefined) =>
+      Array.from({ length: index!.count }, (_, position) => toHexString(index!.get(position)));
+
+    it('includes the subroutines called by the glyphs', () => {
+      const table = CffTable.read(createCffData(subrParts));
+
+      const result = build(table, [0, 2]);
+
+      expect(subrs(result.localSubrs)).toEqual(['', '']);
+      expect(subrs(result.globalSubrs)).toEqual(['', '8c 0b', '']);
+    });
+
+    it('includes the subroutines called by other subroutines', () => {
+      const table = CffTable.read(createCffData(subrParts));
+
+      const result = build(table, [0, 1]);
+
+      expect(subrs(result.localSubrs)).toEqual(['22 1d 0b', '']);
+      expect(subrs(result.globalSubrs)).toEqual(['', '', '8d 0b']);
+    });
+
+    it('includes all subroutines if all are called', () => {
+      const table = CffTable.read(
+        createCffData({ ...subrParts, charStrings: ['21 0a 20 1d 0e', '20 0a 0e', '21 1d 0e'] }),
+      );
+
+      const result = build(table, [0, 1, 2]);
+
+      expect(toHexString(result.localSubrs!.data)).toBe(toHexString(table.localSubrs!.data));
+      expect(toHexString(result.globalSubrs.data)).toBe(toHexString(table.globalSubrs.data));
+    });
+
+    it('includes all subroutines if a glyph uses arithmetic operators', () => {
+      // 0 0 add
+      const table = CffTable.read(createCffData({ ...subrParts, charStrings: ['0e', '20 0a 0e', '8b 8b 0c 0a 0e'] }));
+
+      const result = build(table, [0, 2]);
+
+      expect(toHexString(result.localSubrs!.data)).toBe(toHexString(table.localSubrs!.data));
+      expect(toHexString(result.globalSubrs.data)).toBe(toHexString(table.globalSubrs.data));
+    });
+
+    it('includes all subroutines if a glyph calls a subroutine that does not exist', () => {
+      const table = CffTable.read(createCffData({ ...subrParts, charStrings: ['0e', '20 0a 0e', '24 1d 0e'] }));
+
+      const result = build(table, [0, 2]);
+
+      expect(toHexString(result.localSubrs!.data)).toBe(toHexString(table.localSubrs!.data));
+      expect(toHexString(result.globalSubrs.data)).toBe(toHexString(table.globalSubrs.data));
+    });
+
+    it('ignores invalid glyphs that are not included', () => {
+      const table = CffTable.read(createCffData({ ...subrParts, charStrings: ['0e', '20 0a 0e', '24 1d 0e'] }));
+
+      const result = build(table, [0, 1]);
+
+      expect(subrs(result.localSubrs)).toEqual(['22 1d 0b', '']);
+    });
+
+    it('supports fonts without subroutines', () => {
+      const table = CffTable.read(createCffData({ charStrings: ['0e', '8b 0e'], charset: ['00', '00 01'] }));
+
+      const result = build(table, [0, 1]);
+
+      expect(result.globalSubrs.count).toBe(0);
+      expect(result.localSubrs).toBeUndefined();
+    });
   });
 
   it('copies the Private DICT', () => {
@@ -475,7 +552,8 @@ describe('CffTableBuilder', () => {
     const data = writer.getData();
     const result = CffTable.read(new DataView(data.buffer, data.byteOffset + 3, data.byteLength - 3));
     expect(result.numGlyphs).toBe(2);
-    expect(toHexString(result.localSubrs!.get(1))).toBe('8b 0b');
+    expect(toHexString(result.readCharString(1))).toBe('8c 8d 0e');
+    expect(result.localSubrs!.count).toBe(2);
   });
 
   it('provides the number of glyphs', () => {
@@ -530,8 +608,23 @@ describe('CffTableBuilder', () => {
       glyphIds.forEach((glyphId, index) => {
         expect(toHexString(result.readCharString(index))).toBe(toHexString(table.readCharString(glyphId)));
       });
+    });
+
+    it('includes only the subroutines called by the glyphs', () => {
+      const glyphIds = [0, ...[...'Helo'].map((char) => font.glyphMapping.get(char.codePointAt(0)!)!)];
+      const numUsed = (index: CffIndex) =>
+        Array.from({ length: index.count }, (_, position) => index.get(position)).filter((subr) => subr.byteLength > 0)
+          .length;
+
+      const result = build(table, glyphIds);
+
       expect(result.globalSubrs.count).toBe(table.globalSubrs.count);
-      expect(result.localSubrs?.count).toBe(table.localSubrs?.count);
+      expect(result.localSubrs!.count).toBe(table.localSubrs!.count);
+      expect(numUsed(table.globalSubrs)).toBe(738);
+      expect(numUsed(table.localSubrs!)).toBe(648);
+      expect(numUsed(result.globalSubrs)).toBeLessThan(20);
+      expect(numUsed(result.localSubrs!)).toBeLessThan(20);
+      expect(numUsed(result.globalSubrs) + numUsed(result.localSubrs!)).toBeGreaterThan(0);
     });
 
     it('includes the names of the glyphs and the strings of the Top DICT', () => {

@@ -1,6 +1,7 @@
 import { DataReader, subDataView } from '../data-reader.ts';
 import { DataWriter } from '../data-writer.ts';
 import { TableBuilder } from '../table-builder.ts';
+import { type CharStringUsage, scanCharString } from './common/cff-charstring.ts';
 import { type CffDict, CffOperators, readCffDict, writeCffDict } from './common/cff-dict.ts';
 import { CffIndex, writeCffIndex } from './common/cff-index.ts';
 
@@ -209,9 +210,12 @@ type CffLayout = { charset: number; charStrings: number; private: number; privat
  * Builds a 'CFF ' table that contains only the given glyphs of an
  * existing table.
  *
- * The charstrings are copied unchanged, together with all subroutines,
- * whether they are used by the given glyphs or not. Of the strings,
- * only those in use are included, e.g. the names of the given glyphs.
+ * The charstrings are copied unchanged. Subroutines that are not called
+ * by the given glyphs are replaced by empty ones, so that the others
+ * keep their numbers. Of the strings, only those in use are included,
+ * e.g. the names of the given glyphs.
+ *
+ * If the charstrings cannot be analyzed, all subroutines are copied.
  */
 export class CffTableBuilder extends TableBuilder {
   private readonly table: CffTable;
@@ -221,6 +225,8 @@ export class CffTableBuilder extends TableBuilder {
   // The strings in use, in the order of their new string IDs
   private readonly strings: DataView[] = [];
   private readonly stringIds = new Map<number, number>();
+  // The subroutines in use, or undefined to include all of them
+  private readonly usedSubrs: CharStringUsage | undefined;
 
   /**
    * @param table The table to take the glyphs from
@@ -247,6 +253,7 @@ export class CffTableBuilder extends TableBuilder {
     this.glyphIds = [...glyphIds];
     this.topDict = this.createTopDict();
     this.charset = glyphIds.map((glyphId) => this.addString(table.charset[glyphId]));
+    this.usedSubrs = this.findUsedSubrs();
   }
 
   /** The number of glyphs in the built table. */
@@ -273,7 +280,7 @@ export class CffTableBuilder extends TableBuilder {
     writer.writeData(table.names.data);
     writeCffIndex(writer, [encodeDict(this.addOffsets(this.topDict, layout), TOP_DICT_OFFSETS)]);
     writeCffIndex(writer, this.strings);
-    writer.writeData(table.globalSubrs.data);
+    writeSubrs(writer, table.globalSubrs, this.usedSubrs?.globalSubrs);
 
     const charset = writer.position - start;
     writer.writeUint8(0); // format
@@ -292,10 +299,24 @@ export class CffTableBuilder extends TableBuilder {
     if (privateDict) {
       writer.writeData(privateDict);
       // The local subroutines directly follow the Private DICT
-      if (table.localSubrs) writer.writeData(table.localSubrs.data);
+      if (table.localSubrs) writeSubrs(writer, table.localSubrs, this.usedSubrs?.localSubrs);
     }
 
     return { charset, charStrings, private: privateOffset, privateSize: privateDict?.byteLength ?? 0 };
+  }
+
+  private findUsedSubrs(): CharStringUsage | undefined {
+    const { table } = this;
+    const usage: CharStringUsage = { globalSubrs: new Set(), localSubrs: new Set() };
+    try {
+      for (const glyphId of this.glyphIds) {
+        scanCharString(table.readCharString(glyphId), table, usage);
+      }
+    } catch {
+      // A subset with all subroutines is larger, but as valid as the font
+      return undefined;
+    }
+    return usage;
   }
 
   private createTopDict(): CffDict {
@@ -355,6 +376,23 @@ export class CffTableBuilder extends TableBuilder {
     const size = encodeDict(new Map(privateDict).set(CffOperators.subrs, [0]), PRIVATE_DICT_OFFSETS).byteLength;
     return encodeDict(new Map(privateDict).set(CffOperators.subrs, [size]), PRIVATE_DICT_OFFSETS);
   }
+}
+
+const EMPTY = new DataView(new ArrayBuffer(0));
+
+/**
+ * Writes the given subroutines. If a set of positions is given, all
+ * other subroutines are written as empty objects.
+ */
+function writeSubrs(writer: DataWriter, subrs: CffIndex, used: ReadonlySet<number> | undefined): void {
+  if (!used) {
+    writer.writeData(subrs.data);
+    return;
+  }
+  writeCffIndex(
+    writer,
+    Array.from({ length: subrs.count }, (_, position) => (used.has(position) ? subrs.get(position) : EMPTY)),
+  );
 }
 
 function encodeDict(dict: CffDict, fixedSizeOperators?: ReadonlySet<number>): DataView {
