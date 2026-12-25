@@ -153,8 +153,10 @@ font metrics, text shaping for horizontal text, and font subsetting.
 | Web fonts (WOFF/WOFF2)                  | ❌      | ❌         |
 | Variable fonts (`fvar` table)           | ❌      | ❌         |
 
-(1) Fonts with CFF outlines can be loaded, measured, and shaped, but
-the outline tables themselves are not parsed, so these fonts cannot be
+(1) Fonts with CFF outlines can be loaded, measured, and shaped. The
+structure of the `CFF ` table is read, except for the font DICTs of
+CID-keyed fonts (`FDArray`, `FDSelect`). The glyph outlines are not
+interpreted, and the `CFF2` table is not read. These fonts cannot be
 subset yet.
 
 ### Tables
@@ -168,6 +170,7 @@ subset yet.
 | `cmap` | ✅   | ✅                        | All formats except legacy formats 2 and 8    |
 | `glyf` | ✅   | ✅                        | Composite glyphs are included in subsets     |
 | `loca` | ✅   | ✅                        |                                              |
+| `CFF ` | ✅   | –                         | Structure only, see note (1) above           |
 | `name` | ✅   | ✅                        |                                              |
 | `OS/2` | ✅   | ✅                        |                                              |
 | `post` | ✅   | ✅                        | Subsets contain no glyph names (version 3.0) |

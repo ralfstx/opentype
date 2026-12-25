@@ -1,5 +1,6 @@
 import { subDataView } from './data-reader.ts';
 import { type TableRecord } from './table-records.ts';
+import { CffTable } from './tables/cff.ts';
 import { CmapTable } from './tables/cmap.ts';
 import { GdefTable } from './tables/gdef.ts';
 import { GlyfTable } from './tables/glyf.ts';
@@ -22,6 +23,7 @@ export type TableTag =
   | 'name'
   | 'post'
   | 'glyf'
+  | 'CFF '
   | 'loca'
   | 'maxp'
   | 'cmap'
@@ -111,6 +113,11 @@ export class FontTables {
       if (!maxp || !loca) return undefined;
       return GlyfTable.read(data, maxp, loca);
     });
+  }
+
+  /** The `CFF ` table. The tag ends with a space, the property does not. */
+  get CFF(): CffTable | undefined {
+    return this.readTable('CFF ', (data) => CffTable.read(data));
   }
 
   /**

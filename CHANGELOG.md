@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Added
+
+- The new class `CffTable` reads the structure of the `CFF ` table of
+  fonts with CFF outlines: the font name, the Top DICT and Private DICT,
+  the charset, the charstrings of all glyphs, and the global and local
+  subroutines. It is available as `font.tables.CFF`. The charstrings
+  are not interpreted, and the font DICTs of CID-keyed fonts are not
+  read.
+
 ### Fixed
 
 - Text shaping applied GSUB and GPOS features one after another, in a
