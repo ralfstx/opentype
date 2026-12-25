@@ -1,7 +1,7 @@
 import { type Font } from './font.ts';
 import { FontBuilder } from './font-builder.ts';
 import { RawTableBuilder } from './table-builder.ts';
-import { type CffTable, CffTableBuilder } from './tables/cff.ts';
+import { type CffTable, CffTableBuilder, findComponentGlyphs } from './tables/cff.ts';
 import { type CmapFormat12Group, CmapTableBuilder } from './tables/cmap.ts';
 import { type GlyfTable, GlyfTableBuilder } from './tables/glyf.ts';
 import { type HeadTable, HeadTableBuilder } from './tables/head.ts';
@@ -39,9 +39,8 @@ export type SubsetResult = {
 /**
  * Creates a subset of the given font containing only the specified glyphs.
  *
- * The resulting font will include glyph ID 0 (.notdef) automatically. For
- * fonts with TrueType outlines, it also includes all glyphs referenced by
- * composite glyphs in the subset.
+ * The resulting font will include glyph ID 0 (.notdef) automatically, plus
+ * all glyphs that the glyphs in the subset are built from.
  *
  * Fonts with TrueType outlines (`glyf` table) and with CFF outlines
  * (`CFF ` table) are supported, except for CID-keyed CFF fonts. The
@@ -95,8 +94,9 @@ export function createSubset(font: Font, glyphIds: number[], options?: SubsetOpt
     );
   }
 
-  // Glyphs with CFF outlines do not refer to other glyphs
-  const subsetGlyphIds = glyfTable ? collectSubsetGlyphs(glyfTable, glyphIds) : [...new Set([0, ...glyphIds])];
+  const subsetGlyphIds = glyfTable
+    ? collectSubsetGlyphs(glyfTable, glyphIds)
+    : collectCffSubsetGlyphs(cffTable!, glyphIds);
 
   // Create a mapping from original glyph IDs to new subset IDs
   const glyphIdMap = new Map(subsetGlyphIds.map((id, index) => [id, index]));
@@ -172,6 +172,22 @@ function collectSubsetGlyphs(glyfTable: GlyfTable, requestedGlyphIds: number[]):
   }
 
   return Array.from(result.keys());
+}
+
+/**
+ * Collects the glyphs needed for the subset of a font with CFF outlines:
+ * the .notdef glyph (ID 0), the requested glyphs, and the glyphs they
+ * are built from.
+ */
+function collectCffSubsetGlyphs(cffTable: CffTable, requestedGlyphIds: number[]): number[] {
+  const result = new Set([0, ...requestedGlyphIds]);
+  // The loop also visits the glyphs that are added to the set on the way
+  for (const glyphId of result) {
+    for (const componentId of findComponentGlyphs(cffTable, glyphId)) {
+      result.add(componentId);
+    }
+  }
+  return [...result];
 }
 
 /**

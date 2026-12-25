@@ -154,9 +154,7 @@ font metrics, text shaping for horizontal text, and font subsetting.
 | Variable fonts (`fvar` table, `CFF2` table) | ❌      | ❌         |
 
 (1) Except for CID-keyed fonts, which are mostly used for East Asian
-scripts. Subsets keep the hints of the font. Accented glyphs that are
-built from two other glyphs can lose their parts. This is an outdated
-technique that is rare in OpenType fonts.
+scripts. Subsets keep the hints of the font.
 
 ### Tables
 

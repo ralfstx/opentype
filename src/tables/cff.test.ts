@@ -5,7 +5,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { DataWriter } from '../data-writer.ts';
 import { Font } from '../font.ts';
 import { fromHexString, toHexString } from '../test-utils.ts';
-import { CffTable, CffTableBuilder } from './cff.ts';
+import { CffTable, CffTableBuilder, findComponentGlyphs } from './cff.ts';
 import { CffOperators } from './common/cff-dict.ts';
 import { type CffIndex } from './common/cff-index.ts';
 
@@ -299,6 +299,69 @@ describe('CffTable', () => {
       expect(table.globalSubrs.count).toBe(738);
       expect(table.localSubrs?.count).toBe(648);
     });
+  });
+});
+
+describe('findComponentGlyphs', () => {
+  const parts = {
+    // Glyph 3 consists of the glyphs with the character codes 65 and 194
+    charStrings: ['0e', '8b 0e', '8c 0e', '8b 8b cc f7 56 0e'],
+    charset: ['00', '00 22 00 7d 00 ab'], // string IDs 34 (A), 125 (acute), 171 (Aacute)
+  };
+
+  it('returns the glyphs that an accented glyph is built from', () => {
+    const table = CffTable.read(createCffData(parts));
+
+    expect(findComponentGlyphs(table, 3)).toEqual([1, 2]);
+  });
+
+  it('returns an empty list for other glyphs', () => {
+    const table = CffTable.read(createCffData(parts));
+
+    expect(findComponentGlyphs(table, 0)).toEqual([]);
+    expect(findComponentGlyphs(table, 1)).toEqual([]);
+  });
+
+  it('skips glyphs that are missing in the font', () => {
+    // String ID 126 (circumflex) instead of 125 (acute)
+    const table = CffTable.read(createCffData({ ...parts, charset: ['00', '00 22 00 7e 00 ab'] }));
+
+    expect(findComponentGlyphs(table, 3)).toEqual([1]);
+  });
+
+  it('skips character codes that are not used by the standard encoding', () => {
+    // The character codes 31 and 176
+    const table = CffTable.read(createCffData({ ...parts, charStrings: ['0e', '0e', '0e', '8b 8b aa f7 44 0e'] }));
+
+    expect(findComponentGlyphs(table, 3)).toEqual([]);
+  });
+
+  it('skips character codes that are not integers', () => {
+    // The character codes 65.5 and 194
+    const table = CffTable.read(
+      createCffData({ ...parts, charStrings: ['0e', '0e', '0e', '8b 8b ff 00 41 80 00 f7 56 0e'] }),
+    );
+
+    expect(findComponentGlyphs(table, 3)).toEqual([2]);
+  });
+
+  it('returns an empty list for charstrings that cannot be analyzed', () => {
+    // 0 0 add
+    const table = CffTable.read(createCffData({ ...parts, charStrings: ['0e', '0e', '0e', '8b 8b 0c 0a 0e'] }));
+
+    expect(findComponentGlyphs(table, 3)).toEqual([]);
+  });
+
+  it('returns an empty list for CID-keyed fonts', () => {
+    const table = CffTable.read(createCffData({ ...parts, topDictPrefix: '8b 8b 8b 0c 1e' })); // 0 0 0 ROS
+
+    expect(findComponentGlyphs(table, 3)).toEqual([]);
+  });
+
+  it('throws for a glyph ID out of range', () => {
+    const table = CffTable.read(createCffData(parts));
+
+    expect(() => findComponentGlyphs(table, 4)).toThrow('Glyph ID out of range: 4');
   });
 });
 

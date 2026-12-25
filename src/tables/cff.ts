@@ -1,7 +1,7 @@
 import { DataReader, subDataView } from '../data-reader.ts';
 import { DataWriter } from '../data-writer.ts';
 import { TableBuilder } from '../table-builder.ts';
-import { type CharStringUsage, scanCharString } from './common/cff-charstring.ts';
+import { type AccentedGlyph, type CharStringUsage, scanCharString } from './common/cff-charstring.ts';
 import { type CffDict, CffOperators, readCffDict, writeCffDict } from './common/cff-dict.ts';
 import { CffIndex, writeCffIndex } from './common/cff-index.ts';
 
@@ -56,6 +56,25 @@ const PREDEFINED_CHARSETS: readonly (readonly [first: number, last: number][])[]
     [169, 169],
     [327, 346],
   ],
+];
+
+// The character codes of the standard encoding as ranges, each with the
+// string ID of its first code, see appendix B of the CFF specification
+const STANDARD_ENCODING: readonly (readonly [firstCode: number, lastCode: number, firstStringId: number])[] = [
+  [32, 126, 1],
+  [161, 175, 96],
+  [177, 180, 111],
+  [182, 189, 115],
+  [191, 191, 123],
+  [193, 200, 124],
+  [202, 203, 132],
+  [205, 208, 134],
+  [225, 225, 138],
+  [227, 227, 139],
+  [232, 235, 140],
+  [241, 241, 144],
+  [245, 245, 145],
+  [248, 251, 146],
 ];
 
 /**
@@ -180,6 +199,40 @@ export class CffTable {
     }
     return this.charStrings.get(glyphId);
   }
+}
+
+/**
+ * Returns the IDs of the glyphs that the given glyph is built from.
+ *
+ * Charstrings can build an accented glyph from two other glyphs, a
+ * technique taken over from Type 1 fonts that is deprecated, but still
+ * valid. Returns an empty list for all other glyphs, and for glyphs
+ * whose charstrings cannot be analyzed.
+ */
+export function findComponentGlyphs(table: CffTable, glyphId: number): number[] {
+  // Read first, so that an invalid glyph ID throws for all fonts
+  const charString = table.readCharString(glyphId);
+  // The glyphs are referred to by names, which CID-keyed fonts do not have
+  if (table.isCidKeyed) return [];
+  let accentedGlyph: AccentedGlyph | undefined;
+  try {
+    accentedGlyph = scanCharString(charString, table, { globalSubrs: new Set(), localSubrs: new Set() });
+  } catch {
+    return [];
+  }
+  if (!accentedGlyph) return [];
+  return [accentedGlyph.base, accentedGlyph.accent]
+    .map((code) => table.charset.indexOf(getStandardEncodingStringId(code)))
+    .filter((componentId) => componentId > 0);
+}
+
+/**
+ * Returns the string ID of the glyph name for a character code in the
+ * standard encoding, or 0, the ID of `.notdef`, for unused codes.
+ */
+function getStandardEncodingStringId(code: number): number {
+  const range = STANDARD_ENCODING.find(([firstCode, lastCode]) => code >= firstCode && code <= lastCode);
+  return range && Number.isInteger(code) ? range[2] + code - range[0] : 0;
 }
 
 // Entries whose values depend on the layout of the table. They are

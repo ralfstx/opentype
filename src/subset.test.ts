@@ -4,6 +4,7 @@ import { beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { Font } from './font.ts';
 import { createSubset } from './subset.ts';
+import { fromHexString } from './test-utils.ts';
 
 describe('createSubset', () => {
   let font: Font;
@@ -147,6 +148,28 @@ describe('createSubset', () => {
           toBytes(cffFont.tables.CFF!.readCharString(originalId)),
         );
       }
+    });
+
+    it('includes the glyphs that an accented glyph is built from', () => {
+      const accentedFont = Font.fromData(cffFontData);
+      const cffTable = accentedFont.tables.CFF!;
+      const [glyphH, glyphA, glyphAcute] = [...'HA´'].map((char) => cffFont.glyphMapping.get(char.codePointAt(0)!)!);
+      // Replace the glyph H by one that consists of the glyphs with the
+      // character codes 65 (A) and 194 (acute) in the standard encoding
+      const readCharString = cffTable.readCharString.bind(cffTable);
+      vi.spyOn(cffTable, 'readCharString').mockImplementation((glyphId) =>
+        glyphId === glyphH ? fromHexString('8b 8b cc f7 56 0e') : readCharString(glyphId),
+      );
+
+      const { fontData, glyphIdMapping } = createSubset(accentedFont, [glyphH]);
+
+      const subset = Font.fromData(fontData);
+      expect([...glyphIdMapping]).toEqual([[glyphH, 1]]);
+      expect(subset.numGlyphs).toBe(4);
+      expect(subset.glyphMapping.get('A'.codePointAt(0)!)).toBe(2);
+      expect(subset.glyphMapping.get('´'.codePointAt(0)!)).toBe(3);
+      expect(toBytes(subset.tables.CFF!.readCharString(2))).toEqual(toBytes(readCharString(glyphA)));
+      expect(toBytes(subset.tables.CFF!.readCharString(3))).toEqual(toBytes(readCharString(glyphAcute)));
     });
 
     it('ignores the keepHinting option', () => {
