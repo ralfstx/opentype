@@ -2,30 +2,75 @@ import { DataReader } from '../../data-reader.ts';
 import { type DataWriter } from '../../data-writer.ts';
 
 /**
- * The DICT operators used by this library. Two-byte operators, which
- * start with the escape byte 12, are represented as `0x0c00 | byte2`.
+ * The operators of the Top DICT and the Private DICT, as defined by the
+ * CFF specification (Adobe TN #5176). Two-byte operators, which start
+ * with the escape byte 12, are represented as `0x0c00 | byte2`.
+ *
+ * A DICT only contains the entries that are set in the font, defaults
+ * are not filled in. The operands are given as stored: string values
+ * as string IDs, and the values of `baseFontBlend`, `blueValues`,
+ * `otherBlues`, `familyBlues`, `familyOtherBlues`, `stemSnapH`, and
+ * `stemSnapV` as differences to the previous value.
  */
 export const CffOperators = {
+  // Top DICT
   version: 0,
   notice: 1,
   fullName: 2,
   familyName: 3,
   weight: 4,
-  uniqueId: 13,
+  fontBBox: 5,
+  uniqueID: 13,
   xuid: 14,
   charset: 15,
   encoding: 16,
   charStrings: 17,
   private: 18,
-  subrs: 19,
   copyright: 0x0c00,
+  isFixedPitch: 0x0c01,
+  italicAngle: 0x0c02,
+  underlinePosition: 0x0c03,
+  underlineThickness: 0x0c04,
+  paintType: 0x0c05,
   charstringType: 0x0c06,
+  fontMatrix: 0x0c07,
+  strokeWidth: 0x0c08,
+  syntheticBase: 0x0c14,
   postScript: 0x0c15,
   baseFontName: 0x0c16,
+  baseFontBlend: 0x0c17,
+
+  // Top DICT of CID-keyed fonts
   ros: 0x0c1e,
+  cidFontVersion: 0x0c1f,
+  cidFontRevision: 0x0c20,
+  cidFontType: 0x0c21,
+  cidCount: 0x0c22,
+  uidBase: 0x0c23,
   fdArray: 0x0c24,
   fdSelect: 0x0c25,
+  // The name of a font DICT. For the name of the font, see `CffTable.fontName`.
   fontName: 0x0c26,
+
+  // Private DICT
+  blueValues: 6,
+  otherBlues: 7,
+  familyBlues: 8,
+  familyOtherBlues: 9,
+  stdHW: 10,
+  stdVW: 11,
+  subrs: 19,
+  defaultWidthX: 20,
+  nominalWidthX: 21,
+  blueScale: 0x0c09,
+  blueShift: 0x0c0a,
+  blueFuzz: 0x0c0b,
+  stemSnapH: 0x0c0c,
+  stemSnapV: 0x0c0d,
+  forceBold: 0x0c0e,
+  languageGroup: 0x0c11,
+  expansionFactor: 0x0c12,
+  initialRandomSeed: 0x0c13,
 } as const;
 
 /**

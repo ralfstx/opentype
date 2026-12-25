@@ -10,6 +10,9 @@
   subroutines. It is available as `font.tables.CFF`. The charstrings
   are not interpreted, and the font DICTs of CID-keyed fonts are not
   read.
+- The new constant `CffOperators` names the entries of the Top DICT and
+  Private DICT, e.g. `CffOperators.stdVW` for the standard vertical
+  stem width.
 - `createSubset` supports fonts with CFF outlines (`CFF ` table), except
   for CID-keyed fonts. The subset has CFF outlines as well.
 

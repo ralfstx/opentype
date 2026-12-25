@@ -249,7 +249,32 @@ describe('CffTable', () => {
     it('reads the font bounding box from the Top DICT', () => {
       const { xMin, yMin, xMax, yMax } = font.bbox;
 
-      expect(table.topDict.get(5)).toEqual([xMin, yMin, xMax, yMax]); // FontBBox
+      expect(table.topDict.get(CffOperators.fontBBox)).toEqual([xMin, yMin, xMax, yMax]);
+    });
+
+    it('reads the stem widths and glyph widths from the Private DICT', () => {
+      expect(table.privateDict!.get(CffOperators.stdHW)).toEqual([73]);
+      expect(table.privateDict!.get(CffOperators.stdVW)).toEqual([84]);
+      expect(table.privateDict!.get(CffOperators.nominalWidthX)).toEqual([518]);
+    });
+
+    it('does not fill in defaults for missing entries', () => {
+      expect(table.privateDict!.has(CffOperators.defaultWidthX)).toBe(false);
+    });
+
+    it('reads the alignment zones as differences', () => {
+      // The zones are -12 0 486 498 518 530 574 586 638 650 656 668 712 724
+      expect(table.privateDict!.get(CffOperators.blueValues)).toEqual([
+        -12, 12, 486, 12, 20, 12, 44, 12, 52, 12, 6, 12, 44, 12,
+      ]);
+    });
+
+    it('has a name for all entries of the DICTs', () => {
+      const operators = new Set<number>(Object.values(CffOperators));
+
+      const unknown = [...table.topDict.keys(), ...table.privateDict!.keys()].filter((key) => !operators.has(key));
+
+      expect(unknown).toEqual([]);
     });
 
     it('reads the charset', () => {

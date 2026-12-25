@@ -5,7 +5,7 @@ export { createSubset, type SubsetOptions, type SubsetResult } from './subset.ts
 export { readTableRecord, type TableRecord } from './table-records.ts';
 export { CffTable } from './tables/cff.ts';
 export { type CmapSubtable, CmapTable, type EncodingRecord } from './tables/cmap.ts';
-export { type CffDict } from './tables/common/cff-dict.ts';
+export { type CffDict, CffOperators } from './tables/common/cff-dict.ts';
 export { CffIndex } from './tables/common/cff-index.ts';
 export { ClassDefTable } from './tables/common/classdef.ts';
 export { CoverageTable } from './tables/common/coverage.ts';

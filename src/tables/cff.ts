@@ -303,7 +303,7 @@ export class CffTableBuilder extends TableBuilder {
     // OpenType fonts do not use the encoding, so its data is not copied
     topDict.delete(CffOperators.encoding);
     // The unique IDs identify the original font, not a modified one
-    topDict.delete(CffOperators.uniqueId);
+    topDict.delete(CffOperators.uniqueID);
     topDict.delete(CffOperators.xuid);
     for (const operator of TOP_DICT_STRINGS) {
       const operands = topDict.get(operator);

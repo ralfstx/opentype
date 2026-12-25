@@ -4,6 +4,14 @@ import { DataWriter } from '../../data-writer.ts';
 import { fromHexString, toHexString } from '../../test-utils.ts';
 import { type CffDict, CffOperators, readCffDict, writeCffDict } from './cff-dict.ts';
 
+describe('CffOperators', () => {
+  it('has a different number for each operator', () => {
+    const numbers = Object.values(CffOperators);
+
+    expect(new Set(numbers).size).toBe(numbers.length);
+  });
+});
+
 describe('readCffDict', () => {
   it('reads an empty DICT', () => {
     const dict = readCffDict(fromHexString(''));
