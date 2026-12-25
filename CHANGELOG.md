@@ -10,6 +10,8 @@
   subroutines. It is available as `font.tables.CFF`. The charstrings
   are not interpreted, and the font DICTs of CID-keyed fonts are not
   read.
+- `createSubset` supports fonts with CFF outlines (`CFF ` table), except
+  for CID-keyed fonts. The subset has CFF outlines as well.
 
 ### Fixed
 

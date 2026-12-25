@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { Font } from './font.ts';
 import { createSubset } from './subset.ts';
@@ -83,7 +83,123 @@ describe('createSubset', () => {
       expect(subset.tables.glyf?.readGlyph(subsetId)).toEqual(font.tables.glyf?.readGlyph(originalId));
     }
   });
+
+  describe('for a font with CFF outlines', () => {
+    let cffFontData: Uint8Array;
+    let cffFont: Font;
+    let codePoints: number[];
+    let glyphIds: number[];
+
+    beforeAll(async () => {
+      const fileName = new URL('../fonts/source-sans/SourceSans3-Regular.otf', import.meta.url).pathname;
+      cffFontData = await readFile(fileName);
+      cffFont = Font.fromData(cffFontData);
+      codePoints = [...new Set('Hello World')].map((char) => char.codePointAt(0)!);
+      glyphIds = codePoints.map((codePoint) => cffFont.glyphMapping.get(codePoint)!);
+    });
+
+    it('returns a CFF font that can be parsed again', () => {
+      const { fontData } = createSubset(cffFont, glyphIds);
+
+      const subset = Font.fromData(fontData);
+      expect(subset.type).toBe('CFF');
+      expect(subset.tableRecords.map((record) => record.tableTag).toSorted()).toEqual(
+        ['CFF ', 'OS/2', 'cmap', 'head', 'hhea', 'hmtx', 'maxp', 'name', 'post'].toSorted(),
+      );
+    });
+
+    it('includes the .notdef glyph and the requested glyphs', () => {
+      const { fontData, glyphIdMapping } = createSubset(cffFont, glyphIds);
+
+      const subset = Font.fromData(fontData);
+      expect(subset.tables.maxp).toMatchObject({ version: 0.5, numGlyphs: glyphIds.length + 1 });
+      expect(subset.tables.CFF!.numGlyphs).toBe(glyphIds.length + 1);
+      expect(subset.tables.hhea!.numberOfHMetrics).toBe(glyphIds.length + 1);
+      expect([...glyphIdMapping]).toEqual(glyphIds.map((glyphId, index) => [glyphId, index + 1]));
+    });
+
+    it('does not include a glyph twice', () => {
+      const { fontData, glyphIdMapping } = createSubset(cffFont, [glyphIds[0], 0, glyphIds[0]]);
+
+      expect(Font.fromData(fontData).numGlyphs).toBe(2);
+      expect([...glyphIdMapping]).toEqual([
+        [glyphIds[0], 1],
+        [0, 0],
+      ]);
+    });
+
+    it('maps all requested code points to their subset glyph IDs', () => {
+      const { fontData, glyphIdMapping } = createSubset(cffFont, glyphIds);
+
+      const subsetMapping = Font.fromData(fontData).glyphMapping;
+      for (const codePoint of codePoints) {
+        expect(subsetMapping.get(codePoint)).toBe(glyphIdMapping.get(cffFont.glyphMapping.get(codePoint)!));
+      }
+    });
+
+    it('keeps the advance widths and glyph programs', () => {
+      const { fontData, glyphIdMapping } = createSubset(cffFont, glyphIds);
+
+      const subset = Font.fromData(fontData);
+      for (const [originalId, subsetId] of [[0, 0], ...glyphIdMapping]) {
+        expect(subset.tables.hmtx!.getMetric(subsetId)).toEqual(cffFont.tables.hmtx!.getMetric(originalId));
+        expect(toBytes(subset.tables.CFF!.readCharString(subsetId))).toEqual(
+          toBytes(cffFont.tables.CFF!.readCharString(originalId)),
+        );
+      }
+    });
+
+    it('ignores the keepHinting option', () => {
+      const { fontData } = createSubset(cffFont, glyphIds);
+
+      const result = createSubset(cffFont, glyphIds, { keepHinting: true });
+
+      const subset = Font.fromData(fontData);
+      const subsetWithHinting = Font.fromData(result.fontData);
+      expect(tableTags(subsetWithHinting)).toEqual(tableTags(subset));
+      expect(toBytes(subsetWithHinting.tables.getTableData('CFF '))).toEqual(
+        toBytes(subset.tables.getTableData('CFF ')),
+      );
+    });
+
+    it('throws for CID-keyed fonts', () => {
+      const cidFont = Font.fromData(cffFontData);
+      vi.spyOn(cidFont.tables.CFF!, 'isCidKeyed', 'get').mockReturnValue(true);
+
+      expect(() => createSubset(cidFont, glyphIds)).toThrow('CID-keyed CFF fonts are not supported');
+    });
+
+    it('throws if the glyph counts of the CFF and maxp tables differ', () => {
+      const data = cffFontData.slice();
+      const maxp = cffFont.tableRecords.find((record) => record.tableTag === 'maxp')!;
+      const numGlyphs = cffFont.numGlyphs;
+      new DataView(data.buffer).setUint16(maxp.offset + 4, numGlyphs - 1);
+
+      expect(() => createSubset(Font.fromData(data), glyphIds)).toThrow(
+        `Number of glyphs in CFF table (${numGlyphs}) does not match maxp table (${numGlyphs - 1})`,
+      );
+    });
+  });
+
+  it('throws for fonts without glyph outlines', async () => {
+    // Hide the glyf table by changing its tag in the table directory
+    const data = new Uint8Array(await readFile(new URL('../fonts/gentium/Gentium-Regular.ttf', import.meta.url)));
+    const numTables = new DataView(data.buffer).getUint16(4);
+    for (let offset = 12; offset < 12 + numTables * 16; offset += 16) {
+      if (String.fromCharCode(...data.subarray(offset, offset + 4)) === 'glyf') {
+        data[offset + 3] = 'x'.charCodeAt(0);
+      }
+    }
+
+    expect(() => createSubset(Font.fromData(data), [1])).toThrow(
+      'Font has no supported glyph outlines (glyf or CFF table)',
+    );
+  });
 });
+
+function tableTags(font: Font): string[] {
+  return font.tableRecords.map((record) => record.tableTag);
+}
 
 function toBytes(data: DataView | undefined): Uint8Array | undefined {
   return data && new Uint8Array(data.buffer, data.byteOffset, data.byteLength);

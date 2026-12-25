@@ -31,8 +31,8 @@ npm install @ralfstx/opentype
 import { Font } from '@ralfstx/opentype';
 import { readFile } from 'node:fs/promises';
 
-// Load a font file
-const fontData = await readFile('path/to/font.ttf');
+// Load a font file (.otf or .ttf)
+const fontData = await readFile('path/to/font.otf');
 const font = Font.fromData(fontData);
 
 // Access font properties
@@ -135,7 +135,7 @@ const glyphIds = shaper.shape('Waffles').glyphs.map((glyph) => glyph.glyphId);
 const { fontData, glyphIdMapping } = createSubset(font, glyphIds);
 
 // Save the subset font
-await writeFile('subset.ttf', fontData);
+await writeFile('subset.otf', fontData);
 ```
 
 ## Supported Features
@@ -145,19 +145,18 @@ font metrics, text shaping for horizontal text, and font subsetting.
 
 ### Font Formats
 
-| Format                                  | Parsing | Subsetting |
-| --------------------------------------- | ------- | ---------- |
-| TrueType outlines (`glyf` table)        | ✅      | ✅         |
-| CFF outlines (`CFF ` and `CFF2` tables) | ✅ (1)  | ❌         |
-| Font collections (TTC/OTC)              | ❌      | ❌         |
-| Web fonts (WOFF/WOFF2)                  | ❌      | ❌         |
-| Variable fonts (`fvar` table)           | ❌      | ❌         |
+| Format                                      | Parsing | Subsetting |
+| ------------------------------------------- | ------- | ---------- |
+| TrueType outlines (`glyf` table)            | ✅      | ✅         |
+| CFF outlines (`CFF ` table)                 | ✅      | ✅ (1)     |
+| Font collections (TTC/OTC)                  | ❌      | ❌         |
+| Web fonts (WOFF/WOFF2)                      | ❌      | ❌         |
+| Variable fonts (`fvar` table, `CFF2` table) | ❌      | ❌         |
 
-(1) Fonts with CFF outlines can be loaded, measured, and shaped. The
-structure of the `CFF ` table is read, except for the font DICTs of
-CID-keyed fonts (`FDArray`, `FDSelect`). The glyph outlines are not
-interpreted, and the `CFF2` table is not read. These fonts cannot be
-subset yet.
+(1) Except for CID-keyed fonts, which are mostly used for East Asian
+scripts. Subsets keep all subroutines and hints of the font. Accented
+glyphs that are built from two other glyphs can lose their parts. This
+is an outdated technique that is rare in OpenType fonts.
 
 ### Tables
 
@@ -170,7 +169,7 @@ subset yet.
 | `cmap` | ✅   | ✅                        | All formats except legacy formats 2 and 8    |
 | `glyf` | ✅   | ✅                        | Composite glyphs are included in subsets     |
 | `loca` | ✅   | ✅                        |                                              |
-| `CFF ` | ✅   | –                         | Structure only, see note (1) above           |
+| `CFF ` | ✅   | ✅                        | See note (1) above                           |
 | `name` | ✅   | ✅                        |                                              |
 | `OS/2` | ✅   | ✅                        |                                              |
 | `post` | ✅   | ✅                        | Subsets contain no glyph names (version 3.0) |

@@ -1,6 +1,6 @@
 /* eslint-disable no-console */
 /**
- * This example demonstrates how to create a subset of a TrueType font
+ * This example demonstrates how to create a subset of a font
  * containing only the glyphs needed for a specified set of characters.
  *
  * Usage: node src/examples/make-subset.ts <font-file> <characters>
@@ -25,13 +25,6 @@ console.log(`Loading font: ${fontPath}`);
 const fontData = await readFile(fontPath);
 const font = Font.fromData(fontData);
 console.log(`Original font size: ${fontData.byteLength} bytes`);
-
-// Check if font has glyf table (TrueType)
-if (!font.tables.glyf) {
-  console.error('Error: Font does not have a glyf table (not a TrueType font)');
-  console.error('CFF fonts are not yet supported for subsetting');
-  process.exit(1);
-}
 
 // Get unique characters and their glyph IDs
 const chars = [...new Set(text)];

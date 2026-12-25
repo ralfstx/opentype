@@ -1,6 +1,7 @@
 import { type Font } from './font.ts';
 import { FontBuilder } from './font-builder.ts';
 import { RawTableBuilder } from './table-builder.ts';
+import { type CffTable, CffTableBuilder } from './tables/cff.ts';
 import { type CmapFormat12Group, CmapTableBuilder } from './tables/cmap.ts';
 import { type GlyfTable, GlyfTableBuilder } from './tables/glyf.ts';
 import { type HeadTable, HeadTableBuilder } from './tables/head.ts';
@@ -18,6 +19,9 @@ export type SubsetOptions = {
    * Whether font hinting instructions should be preserved.
    * Default is false, meaning hinting instructions will be removed to
    * reduce font size.
+   *
+   * This option has no effect on fonts with CFF outlines. Their hints
+   * are part of the glyph programs and are always kept.
    */
   keepHinting: boolean;
 };
@@ -35,8 +39,13 @@ export type SubsetResult = {
 /**
  * Creates a subset of the given font containing only the specified glyphs.
  *
- * The resulting font will include glyph ID 0 (.notdef) automatically, plus
- * all glyphs referenced by composite glyphs in the subset.
+ * The resulting font will include glyph ID 0 (.notdef) automatically. For
+ * fonts with TrueType outlines, it also includes all glyphs referenced by
+ * composite glyphs in the subset.
+ *
+ * Fonts with TrueType outlines (`glyf` table) and with CFF outlines
+ * (`CFF ` table) are supported, except for CID-keyed CFF fonts. The
+ * subset has the same type of outlines as the given font.
  *
  * @param font The font to subset
  * @param glyphIds The glyph IDs to include in the subset
@@ -51,8 +60,9 @@ export function createSubset(font: Font, glyphIds: number[], options?: SubsetOpt
     throw new Error('hhea table not found in font');
   }
   const glyfTable = font.tables.glyf;
-  if (!glyfTable) {
-    throw new Error('glyf table not found in font');
+  const cffTable = glyfTable ? undefined : font.tables.CFF;
+  if (!glyfTable && !cffTable) {
+    throw new Error('Font has no supported glyph outlines (glyf or CFF table)');
   }
   const cmapTable = font.tables.cmap;
   if (!cmapTable) {
@@ -79,7 +89,14 @@ export function createSubset(font: Font, glyphIds: number[], options?: SubsetOpt
     throw new Error('post table not found in font');
   }
 
-  const subsetGlyphIds = collectSubsetGlyphs(glyfTable, glyphIds);
+  if (cffTable && cffTable.numGlyphs !== maxpTable.numGlyphs) {
+    throw new Error(
+      `Number of glyphs in CFF table (${cffTable.numGlyphs}) does not match maxp table (${maxpTable.numGlyphs})`,
+    );
+  }
+
+  // Glyphs with CFF outlines do not refer to other glyphs
+  const subsetGlyphIds = glyfTable ? collectSubsetGlyphs(glyfTable, glyphIds) : [...new Set([0, ...glyphIds])];
 
   // Create a mapping from original glyph IDs to new subset IDs
   const glyphIdMap = new Map(subsetGlyphIds.map((id, index) => [id, index]));
@@ -93,13 +110,18 @@ export function createSubset(font: Font, glyphIds: number[], options?: SubsetOpt
   fontBuilder.addTable(subsetHeadTable(headTable));
   fontBuilder.addTable(subsetHheaTable(hheaTable, subsetGlyphIds.length));
   fontBuilder.addTable(subsetHmtxTable(hmtxTable, subsetGlyphIds));
-  fontBuilder.addTable(subsetGlyfTable(glyfTable, subsetGlyphIds, glyphIdMap, !options?.keepHinting));
-  fontBuilder.addTable(subsetMaxpTable(maxpTable, !options?.keepHinting));
+  if (glyfTable) {
+    fontBuilder.addTable(subsetGlyfTable(glyfTable, subsetGlyphIds, glyphIdMap, !options?.keepHinting));
+    fontBuilder.addTable(subsetMaxpTable(maxpTable, !options?.keepHinting));
+  } else if (cffTable) {
+    fontBuilder.addTable(subsetCffTable(cffTable, subsetGlyphIds));
+    fontBuilder.addTable(cffMaxpTable(subsetGlyphIds.length));
+  }
   fontBuilder.addTable(subsetNameTable(nameTable));
   fontBuilder.addTable(subsetCmapTable(remappedCmap));
   fontBuilder.addTable(subsetOs2Table(os2Table, remappedCmap));
   fontBuilder.addTable(subsetPostTable(postTable));
-  if (options?.keepHinting) {
+  if (glyfTable && options?.keepHinting) {
     // The glyph instructions depend on these tables, which do not depend
     // on glyph IDs and can be copied unchanged
     for (const tag of HINTING_TABLES) {
@@ -215,6 +237,20 @@ function subsetMaxpTable(maxpTable: MaxpTable, skipInstructions: boolean): MaxpT
     builder.maxInstructionDefs = 0;
     builder.maxFunctionDefs = 0;
   }
+  return builder;
+}
+
+function subsetCffTable(cffTable: CffTable, subsetGlyphIds: number[]): CffTableBuilder {
+  return new CffTableBuilder(cffTable, subsetGlyphIds);
+}
+
+/**
+ * Creates the short form of the maxp table used by fonts with CFF
+ * outlines, which only contains the number of glyphs.
+ */
+function cffMaxpTable(numGlyphs: number): MaxpTableBuilder {
+  const builder = new MaxpTableBuilder(0.5);
+  builder.numGlyphs = numGlyphs;
   return builder;
 }
 
