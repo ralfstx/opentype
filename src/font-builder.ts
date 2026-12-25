@@ -11,6 +11,7 @@ const supportedTables = [
   'hhea', // Horizontal header metrics, needed to interpret 'hmtx'
   'OS/2', // Metrics and font embedding permissions
   'glyf', // Glyph outlines
+  'CFF ', // Glyph outlines in the Compact Font Format
   'loca', // Glyph locations
   'maxp', // Maximum profile (limits like the number of glyphs, points, etc.)
   'hmtx', // Horizontal metrics (advance width, left side bearing)
@@ -25,7 +26,6 @@ const supportedTables = [
 
 export class FontBuilder {
   private readonly tableBuilders: Record<string, TableBuilder> = {};
-  readonly sfntVersion = 0x00010000;
 
   addTable(builder: TableBuilder): this {
     if (!supportedTables.includes(builder.tableTag)) {
@@ -60,7 +60,8 @@ export class FontBuilder {
 
     let headOffset = 0;
 
-    writer.writeUint32(this.sfntVersion);
+    // Fonts with CFF outlines have the signature 'OTTO'
+    writer.writeUint32('CFF ' in this.tableBuilders ? 0x4f54544f : 0x00010000);
     writer.writeUint16(numTables);
 
     const entrySelector = Math.floor(Math.log2(numTables));

@@ -126,6 +126,30 @@ describe('FontBuilder', () => {
     expect(toHexString(result.tables.getTableData('cvt ')!)).toBe('05 06 07 08');
   });
 
+  describe('signature', () => {
+    it('is the TrueType version for fonts without a CFF table', () => {
+      const font = new FontBuilder();
+      font.addTable(new HeadTableBuilder());
+
+      const data = font.build();
+
+      expect(data.getUint32(0)).toBe(0x00010000);
+    });
+
+    it('is OTTO for fonts with a CFF table', () => {
+      const font = new FontBuilder();
+      font.addTable(new HeadTableBuilder());
+      font.addTable(new RawTableBuilder('CFF ', fromHexString('01 02 03 04')));
+
+      const data = font.build();
+
+      expect(toAscii(subDataView(data, 0, 4))).toBe('OTTO');
+      const result = Font.fromData(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
+      expect(result.type).toBe('CFF');
+      expect(toHexString(result.tables.getTableData('CFF ')!)).toBe('01 02 03 04');
+    });
+  });
+
   it('throws error when head table is missing', () => {
     const builder = new FontBuilder();
 
