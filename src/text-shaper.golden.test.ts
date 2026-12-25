@@ -436,3 +436,163 @@ describe('TextShaper (golden, Noto Sans)', () => {
     ]);
   });
 });
+
+describe('TextShaper (golden, Source Sans 3, CFF outlines)', () => {
+  let font: Font;
+
+  beforeAll(async () => {
+    const fileName = new URL('../fonts/source-sans/SourceSans3-Regular.otf', import.meta.url).pathname;
+    const fontData = await readFile(fileName);
+    font = Font.fromData(fontData);
+  });
+
+  it('supports Latin kerning', () => {
+    const shaper = new TextShaper(font);
+
+    const glyphRun = shaper.shape('AV', { scriptTag: 'latn' });
+
+    expect(glyphRun.glyphs).toEqual([
+      { glyphId: 2, codePoints: [65], advance: 544, advanceAdjust: -14 },
+      { glyphId: 23, codePoints: [86], advance: 515 },
+    ]);
+  });
+
+  it('supports Cyrillic kerning', () => {
+    const shaper = new TextShaper(font);
+
+    const glyphRun = shaper.shape('Та', { scriptTag: 'cyrl' });
+
+    expect(glyphRun.glyphs).toEqual([
+      { glyphId: 1145, codePoints: [1058], advance: 536, advanceAdjust: -73 },
+      { glyphId: 1205, codePoints: [1072], advance: 504 },
+    ]);
+  });
+
+  it('supports Greek kerning', () => {
+    const shaper = new TextShaper(font);
+
+    const glyphRun = shaper.shape('ΑΥ', { scriptTag: 'grek' });
+
+    expect(glyphRun.glyphs).toEqual([
+      { glyphId: 795, codePoints: [913], advance: 544, advanceAdjust: -14 },
+      { glyphId: 814, codePoints: [933], advance: 476 },
+    ]);
+  });
+
+  it('applies Serbian locl substitution for Cyrillic with langSysTag', () => {
+    const shaper = new TextShaper(font);
+
+    // Serbian locl replaces б with an alternate form
+    const glyphRun = shaper.shape('бгдпт', { scriptTag: 'cyrl', langSysTag: 'SRB ' });
+
+    expect(glyphRun.glyphs).toEqual([
+      { glyphId: 1313, codePoints: [1073], advance: 526 }, // б substituted
+      { glyphId: 1208, codePoints: [1075], advance: 411, advanceAdjust: -49 },
+      { glyphId: 1209, codePoints: [1076], advance: 533 },
+      { glyphId: 1220, codePoints: [1087], advance: 553 },
+      { glyphId: 1223, codePoints: [1090], advance: 460 },
+    ]);
+  });
+
+  it('does not apply Serbian locl when using default Cyrillic', () => {
+    const shaper = new TextShaper(font);
+
+    const glyphRun = shaper.shape('бгдпт', { scriptTag: 'cyrl' });
+
+    expect(glyphRun.glyphs).toEqual([
+      { glyphId: 1206, codePoints: [1073], advance: 544 },
+      { glyphId: 1208, codePoints: [1075], advance: 411, advanceAdjust: -49 },
+      { glyphId: 1209, codePoints: [1076], advance: 533 },
+      { glyphId: 1220, codePoints: [1087], advance: 553 },
+      { glyphId: 1223, codePoints: [1090], advance: 460 },
+    ]);
+  });
+
+  it('supports default features', () => {
+    const shaper = new TextShaper(font);
+
+    const glyphRun = shaper.shape('Waffle', { scriptTag: 'latn' });
+
+    expect(glyphRun.glyphs).toEqual([
+      { glyphId: 24, codePoints: [87], advance: 786, advanceAdjust: -16 }, // kerning
+      { glyphId: 28, codePoints: [97], advance: 504 },
+      { glyphId: 687, codePoints: [102, 102], advance: 577 }, // ff ligature
+      { glyphId: 39, codePoints: [108], advance: 255 },
+      { glyphId: 32, codePoints: [101], advance: 496 },
+    ]);
+  });
+
+  it('supports disabling default features', () => {
+    const shaper = new TextShaper(font);
+
+    const glyphRun = shaper.shape('Waffle', { scriptTag: 'latn', defaultFeatures: false });
+
+    expect(glyphRun.glyphs).toEqual([
+      { glyphId: 24, codePoints: [87], advance: 786 },
+      { glyphId: 28, codePoints: [97], advance: 504 },
+      { glyphId: 33, codePoints: [102], advance: 292 },
+      { glyphId: 33, codePoints: [102], advance: 292 },
+      { glyphId: 39, codePoints: [108], advance: 255 },
+      { glyphId: 32, codePoints: [101], advance: 496 },
+    ]);
+  });
+
+  it('supports small caps via single substitution', () => {
+    const shaper = new TextShaper(font);
+
+    const glyphRun = shaper.shape('abc', { scriptTag: 'latn', features: { smcp: true } });
+
+    expect(glyphRun.glyphs).toEqual([
+      { glyphId: 1498, codePoints: [97], advance: 470 },
+      { glyphId: 1499, codePoints: [98], advance: 526 },
+      { glyphId: 1500, codePoints: [99], advance: 503 },
+    ]);
+  });
+
+  it('supports old-style figures via single substitution', () => {
+    const shaper = new TextShaper(font);
+
+    const glyphRun = shaper.shape('0123', { scriptTag: 'latn', features: { onum: true } });
+
+    expect(glyphRun.glyphs).toEqual([
+      { glyphId: 1357, codePoints: [48], advance: 497 },
+      { glyphId: 1358, codePoints: [49], advance: 497 },
+      { glyphId: 1359, codePoints: [50], advance: 497 },
+      { glyphId: 1360, codePoints: [51], advance: 497 },
+    ]);
+  });
+
+  it('supports fractions', () => {
+    const shaper = new TextShaper(font);
+
+    const glyphRun = shaper.shape('1/2', { scriptTag: 'latn', features: { frac: true } });
+
+    expect(glyphRun.glyphs).toEqual([
+      { glyphId: 2023, codePoints: [49], advance: 367 }, // numerator 1
+      { glyphId: 2139, codePoints: [47], advance: 86 }, // fraction slash
+      { glyphId: 2010, codePoints: [50], advance: 367 }, // denominator 2
+    ]);
+  });
+
+  it('positions combining marks on base glyphs via mark-to-base attachment', () => {
+    const shaper = new TextShaper(font);
+
+    const glyphRun = shaper.shape('e\u0301', { scriptTag: 'latn' });
+
+    expect(glyphRun.glyphs).toEqual([
+      { glyphId: 32, codePoints: [101], advance: 496 }, // e
+      { glyphId: 2303, codePoints: [769], advance: 0, xOffset: -232, yOffset: 0 }, // combining acute
+    ]);
+  });
+
+  it('combines stacked marks into a single glyph via ccmp ligature substitution', () => {
+    const shaper = new TextShaper(font);
+
+    const glyphRun = shaper.shape('a\u0302\u0301', { scriptTag: 'latn' });
+
+    expect(glyphRun.glyphs).toEqual([
+      { glyphId: 28, codePoints: [97], advance: 504 }, // a
+      { glyphId: 2400, codePoints: [770, 769], advance: 0, xOffset: -237, yOffset: 0 }, // circumflex with acute
+    ]);
+  });
+});

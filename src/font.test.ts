@@ -138,6 +138,55 @@ describe('Font', () => {
       expect(Font.fromData(data).style).toBe('italic');
     });
   });
+
+  describe('metrics and style (CFF outlines)', () => {
+    let fontData: Uint8Array;
+
+    beforeAll(async () => {
+      const fileName = new URL('../fonts/source-sans/SourceSans3-Regular.otf', import.meta.url).pathname;
+      fontData = new Uint8Array(await readFile(fileName));
+    });
+
+    it('recognizes the font type', () => {
+      const font = Font.fromData(fontData);
+
+      expect(font.type).toBe('CFF');
+    });
+
+    it('reads names and glyph counts', () => {
+      const font = Font.fromData(fontData);
+
+      expect(font.fontName).toBe('Source Sans 3');
+      expect(font.numGlyphs).toBe(2478);
+      expect(font.unitsPerEm).toBe(1000);
+      expect(font.glyphMapping.get(65)).toBe(2);
+    });
+
+    it('reads metrics from the font tables', () => {
+      const font = Font.fromData(fontData);
+
+      expect(font.capHeight).toBe(660);
+      expect(font.xHeight).toBe(486);
+      expect(font.italicAngle).toBe(0);
+      expect(font.bbox).toEqual({ xMin: -614, yMin: -295, xMax: 2159, yMax: 958 });
+      expect(font.style).toBe('normal');
+      expect(font.weight).toBe(400);
+    });
+
+    it('reads horizontal glyph metrics', () => {
+      const font = Font.fromData(fontData);
+
+      expect(font.tables.hmtx?.getMetric(2)).toEqual({ advanceWidth: 544, leftSideBearing: 3 });
+    });
+
+    it('returns undefined heights if OS/2 lacks them', () => {
+      // Set sCapHeight (offset 88) and sxHeight (offset 86) to zero
+      const font = Font.fromData(patchTable(fontData, 'OS/2', 86, [0, 0, 0, 0]));
+
+      expect(font.capHeight).toBeUndefined();
+      expect(font.xHeight).toBeUndefined();
+    });
+  });
 });
 
 /**
