@@ -1,4 +1,5 @@
 import { DataReader } from '../../data-reader.ts';
+import { type DataWriter } from '../../data-writer.ts';
 
 /**
  * The DICT operators used by this library. Two-byte operators, which
@@ -23,6 +24,10 @@ export const CffOperators = {
 export type CffDict = ReadonlyMap<number, readonly number[]>;
 
 const ESCAPE = 12;
+
+// The meaning of the half bytes that make up a real number
+const NIBBLE_CHARS = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '.', 'E', 'E-', undefined, '-'];
+const END_OF_NUMBER = 0xf;
 
 /**
  * Reads a DICT, the key-value structure of the CFF format. Each entry
@@ -58,9 +63,6 @@ function readOperand(reader: DataReader, b0: number): number {
   throw new Error(`Invalid DICT: reserved byte ${b0}`);
 }
 
-const NIBBLE_CHARS = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '.', 'E', 'E-', undefined, '-'];
-const END_OF_NUMBER = 0xf;
-
 /**
  * Reads a real number, which is stored as a sequence of half bytes,
  * each standing for a digit or another part of a decimal number.
@@ -86,4 +88,84 @@ function parseRealNumber(text: string): number {
     throw new Error(`Invalid DICT: malformed real number '${text}'`);
   }
   return value;
+}
+
+/**
+ * Writes a DICT with the given entries. Integers are written in their
+ * shortest form, except for the operands of the given operators, which
+ * always take 5 bytes. Such a fixed size allows to write offsets whose
+ * values depend on the size of the DICT itself.
+ */
+export function writeCffDict(writer: DataWriter, dict: CffDict, fixedSizeOperators?: ReadonlySet<number>): void {
+  for (const [operator, operands] of dict) {
+    for (const operand of operands) {
+      if (fixedSizeOperators?.has(operator)) {
+        writeInt32Operand(writer, operand);
+      } else if (Number.isInteger(operand) && operand >= -0x80000000 && operand <= 0x7fffffff) {
+        writeIntegerOperand(writer, operand);
+      } else {
+        writeRealNumber(writer, operand);
+      }
+    }
+    writeOperator(writer, operator);
+  }
+}
+
+function writeOperator(writer: DataWriter, operator: number): void {
+  const isInteger = Number.isInteger(operator);
+  if (isInteger && operator >= 0 && operator <= 21 && operator !== ESCAPE) {
+    writer.writeUint8(operator);
+  } else if (isInteger && operator >> 8 === ESCAPE) {
+    writer.writeUint8(ESCAPE).writeUint8(operator & 0xff);
+  } else {
+    throw new Error(`Invalid DICT operator: ${operator}`);
+  }
+}
+
+function writeIntegerOperand(writer: DataWriter, value: number): void {
+  if (value >= -107 && value <= 107) {
+    writer.writeUint8(value + 139);
+  } else if (value >= 108 && value <= 1131) {
+    writer.writeUint8(((value - 108) >> 8) + 247).writeUint8((value - 108) & 0xff);
+  } else if (value >= -1131 && value <= -108) {
+    writer.writeUint8(((-value - 108) >> 8) + 251).writeUint8((-value - 108) & 0xff);
+  } else if (value >= -0x8000 && value <= 0x7fff) {
+    writer.writeUint8(28).writeInt16(value);
+  } else {
+    writeInt32Operand(writer, value);
+  }
+}
+
+function writeInt32Operand(writer: DataWriter, value: number): void {
+  if (!Number.isInteger(value) || value < -0x80000000 || value > 0x7fffffff) {
+    throw new Error(`Invalid DICT operand: ${value}`);
+  }
+  writer.writeUint8(29).writeInt32(value);
+}
+
+/**
+ * Writes a real number as a sequence of half bytes, see `readRealNumber`.
+ */
+function writeRealNumber(writer: DataWriter, value: number): void {
+  if (!Number.isFinite(value)) {
+    throw new Error(`Invalid DICT operand: ${value}`);
+  }
+  // The shortest text that is read back as the same number, e.g. "-2.25" or "1e-7"
+  const text = String(value).replace('e+', 'e');
+  const nibbles: number[] = [];
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === 'e' && text[i + 1] === '-') {
+      nibbles.push(NIBBLE_CHARS.indexOf('E-'));
+      i++;
+    } else {
+      nibbles.push(NIBBLE_CHARS.indexOf(text[i].toUpperCase()));
+    }
+  }
+  // Fill up to a full byte, with at least one end marker
+  nibbles.push(END_OF_NUMBER);
+  if (nibbles.length % 2) nibbles.push(END_OF_NUMBER);
+  writer.writeUint8(30);
+  for (let i = 0; i < nibbles.length; i += 2) {
+    writer.writeUint8((nibbles[i] << 4) | nibbles[i + 1]);
+  }
 }

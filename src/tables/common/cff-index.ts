@@ -1,4 +1,5 @@
 import { DataReader, subDataView } from '../../data-reader.ts';
+import { type DataWriter } from '../../data-writer.ts';
 
 /**
  * An INDEX is the list structure used throughout the CFF format. It
@@ -6,12 +7,10 @@ import { DataReader, subDataView } from '../../data-reader.ts';
  * glyphs.
  */
 export class CffIndex {
-  private readonly data: DataView;
+  /** The data of the entire INDEX, including its header. */
+  readonly data: DataView;
   // Start of each object in `data`, plus the end of the last object
   private readonly offsets: readonly number[];
-
-  /** The total size of the INDEX in bytes, including its header. */
-  readonly byteLength: number;
 
   /**
    * Reads an INDEX that starts at the given offset. The data may extend
@@ -34,9 +33,13 @@ export class CffIndex {
   }
 
   private constructor(data: DataView, offsets: readonly number[], byteLength: number) {
-    this.data = data;
+    this.data = subDataView(data, 0, byteLength);
     this.offsets = offsets;
-    this.byteLength = byteLength;
+  }
+
+  /** The total size of the INDEX in bytes, including its header. */
+  get byteLength(): number {
+    return this.data.byteLength;
   }
 
   /** The number of objects in this INDEX. */
@@ -52,6 +55,46 @@ export class CffIndex {
     const start = this.offsets[index];
     return subDataView(this.data, start, this.offsets[index + 1] - start);
   }
+}
+
+/**
+ * Writes an INDEX with the given objects, using the smallest possible
+ * offset size.
+ */
+export function writeCffIndex(writer: DataWriter, objects: readonly DataView[]): void {
+  if (objects.length > 0xffff) {
+    throw new Error(`Too many objects for an INDEX: ${objects.length}`);
+  }
+  writer.writeUint16(objects.length);
+  if (objects.length === 0) return;
+
+  // Offsets are relative to the byte preceding the object data
+  const offsets = [1];
+  for (const object of objects) {
+    offsets.push(offsets[offsets.length - 1] + object.byteLength);
+  }
+  const offSize = getOffsetSize(offsets[offsets.length - 1]);
+  const writeOffset = getOffsetWriter(writer, offSize);
+  writer.writeUint8(offSize);
+  offsets.forEach(writeOffset);
+  for (const object of objects) {
+    writer.writeData(object);
+  }
+}
+
+function getOffsetSize(maxOffset: number): number {
+  if (maxOffset <= 0xff) return 1;
+  if (maxOffset <= 0xffff) return 2;
+  if (maxOffset <= 0xffffff) return 3;
+  if (maxOffset <= 0xffffffff) return 4;
+  throw new Error('Objects too large for an INDEX');
+}
+
+function getOffsetWriter(writer: DataWriter, offSize: number): (offset: number) => void {
+  if (offSize === 1) return (offset) => writer.writeUint8(offset);
+  if (offSize === 2) return (offset) => writer.writeUint16(offset);
+  if (offSize === 3) return (offset) => writer.writeUint24(offset);
+  return (offset) => writer.writeUint32(offset);
 }
 
 function getOffsetReader(reader: DataReader, offSize: number): () => number {
