@@ -288,8 +288,9 @@ export type CffTableBuilderOptions = {
  *
  * The charstrings are copied unchanged. Subroutines that are not called
  * by the given glyphs are replaced by empty ones, so that the others
- * keep their numbers. Of the strings, only those in use are included,
- * e.g. the names of the given glyphs.
+ * keep their numbers. If none of the local or global subroutines is
+ * called, that entire list is omitted. Of the strings, only those in use
+ * are included, e.g. the names of the given glyphs.
  *
  * If the charstrings cannot be analyzed, all subroutines are copied.
  *
@@ -396,7 +397,7 @@ export class CffTableBuilder extends TableBuilder {
     if (privateDict) {
       writer.writeData(privateDict);
       // The local subroutines directly follow the Private DICT
-      if (table.localSubrs) writeSubrs(writer, table.localSubrs, this.usedSubrs?.localSubrs);
+      if (this.includesLocalSubrs()) writeSubrs(writer, table.localSubrs!, this.usedSubrs?.localSubrs);
     }
 
     return {
@@ -524,13 +525,21 @@ export class CffTableBuilder extends TableBuilder {
   }
 
   private createPrivateDict(): DataView | undefined {
-    const { privateDict, localSubrs } = this.table;
+    const { privateDict } = this.table;
     if (!privateDict) return undefined;
-    if (!localSubrs) return encodeDict(privateDict);
+    if (!this.includesLocalSubrs()) {
+      const dict = new Map(privateDict);
+      dict.delete(CffOperators.subrs);
+      return encodeDict(dict);
+    }
     // The offset of the local subroutines is the size of the Private
     // DICT, which does not depend on the value of the offset
     const size = encodeDict(new Map(privateDict).set(CffOperators.subrs, [0]), PRIVATE_DICT_OFFSETS).byteLength;
     return encodeDict(new Map(privateDict).set(CffOperators.subrs, [size]), PRIVATE_DICT_OFFSETS);
+  }
+
+  private includesLocalSubrs(): boolean {
+    return !!this.table.localSubrs && this.usedSubrs?.localSubrs.size !== 0;
   }
 }
 
@@ -538,11 +547,17 @@ const EMPTY = new DataView(new ArrayBuffer(0));
 
 /**
  * Writes the given subroutines. If a set of positions is given, all
- * other subroutines are written as empty objects.
+ * other subroutines are written as empty objects. If none is used, the
+ * INDEX is empty, since some font readers reject an INDEX that has
+ * objects but no data.
  */
 function writeSubrs(writer: DataWriter, subrs: CffIndex, used: ReadonlySet<number> | undefined): void {
   if (!used) {
     writer.writeData(subrs.data);
+    return;
+  }
+  if (used.size === 0) {
+    writeCffIndex(writer, []);
     return;
   }
   writeCffIndex(

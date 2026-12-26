@@ -481,8 +481,25 @@ describe('CffTableBuilder', () => {
 
       const result = build(table, [0, 2]);
 
-      expect(subrs(result.localSubrs)).toEqual(['', '']);
       expect(subrs(result.globalSubrs)).toEqual(['', '8c 0b', '']);
+    });
+
+    it('omits the local subroutines if none is called', () => {
+      const table = CffTable.read(createCffData({ ...subrParts, privateDict: '8b 14' }));
+
+      const result = build(table, [0, 2]);
+
+      expect(result.localSubrs).toBeUndefined();
+      expect([...result.privateDict!]).toEqual([[CffOperators.defaultWidthX, [0]]]);
+    });
+
+    it('writes an empty list of global subroutines if none is called', () => {
+      const table = CffTable.read(createCffData({ ...subrParts, localSubrs: ['0b', '8b 0b'] }));
+
+      const result = build(table, [0, 1]);
+
+      expect(toHexString(result.globalSubrs.data)).toBe('00 00');
+      expect(subrs(result.localSubrs)).toEqual(['0b', '']);
     });
 
     it('includes the subroutines called by other subroutines', () => {
@@ -607,7 +624,8 @@ describe('CffTableBuilder', () => {
   });
 
   it('writes the table at the current position', () => {
-    const table = CffTable.read(createCffData(parts));
+    // Glyph 2 calls local subroutine 1
+    const table = CffTable.read(createCffData({ ...parts, charStrings: ['0e', '8b 0e', '21 0a 0e'] }));
     const writer = new DataWriter();
     writer.writeBytes([0xff, 0xff, 0xff]);
 
@@ -616,7 +634,7 @@ describe('CffTableBuilder', () => {
     const data = writer.getData();
     const result = CffTable.read(new DataView(data.buffer, data.byteOffset + 3, data.byteLength - 3));
     expect(result.numGlyphs).toBe(2);
-    expect(toHexString(result.readCharString(1))).toBe('8c 8d 0e');
+    expect(toHexString(result.readCharString(1))).toBe('21 0a 0e');
     expect(result.localSubrs!.count).toBe(2);
   });
 
@@ -714,7 +732,8 @@ describe('CffTableBuilder', () => {
     });
 
     it('moves the Private DICT and the local subroutines to the font DICT', () => {
-      const table = CffTable.read(createCffData(parts));
+      // Glyph 0 calls local subroutine 1
+      const table = CffTable.read(createCffData({ ...parts, charStrings: ['21 0a 0e', '8b 0e', '8c 8d 0e'] }));
 
       const { result, data } = buildCidKeyed(table, [0]);
 
@@ -764,6 +783,16 @@ describe('CffTableBuilder', () => {
       expect(subrs(result.globalSubrs)).toEqual(['', '', '8d 0b']);
     });
 
+    it('omits the local subroutines if none is called', () => {
+      const table = CffTable.read(createCffData(parts));
+
+      const { result, data } = buildCidKeyed(table, [0]);
+
+      const { privateDict, localSubrs } = readFontDict(result, data);
+      expect(localSubrs).toBeUndefined();
+      expect([...privateDict]).toEqual([[CffOperators.defaultWidthX, [0]]]);
+    });
+
     it('omits the encoding', () => {
       const table = CffTable.read(createCffData({ ...parts, topDictPrefix: '8c 10' })); // 1 Encoding
 
@@ -773,7 +802,8 @@ describe('CffTableBuilder', () => {
     });
 
     it('writes the table at the current position', () => {
-      const table = CffTable.read(createCffData(parts));
+      // Glyph 1 calls local subroutine 1
+      const table = CffTable.read(createCffData({ ...parts, charStrings: ['0e', '21 0a 0e', '8c 8d 0e'] }));
       const writer = new DataWriter();
       writer.writeUint32(0);
 
@@ -846,6 +876,20 @@ describe('CffTableBuilder', () => {
       expect(numUsed(result.globalSubrs)).toBeLessThan(20);
       expect(numUsed(result.localSubrs!)).toBeLessThan(20);
       expect(numUsed(result.globalSubrs) + numUsed(result.localSubrs!)).toBeGreaterThan(0);
+    });
+
+    it('does not write lists of subroutines without any data', () => {
+      // Font readers may reject the entire font in this case
+      const hasNoData = (index: CffIndex) =>
+        index.count > 0 && Array.from({ length: index.count }, (_, i) => index.get(i)).every((s) => s.byteLength === 0);
+      const glyphIds = Array.from({ length: table.numGlyphs - 1 }, (_, i) => i + 1);
+
+      const invalid = glyphIds.filter((glyphId) => {
+        const { globalSubrs, localSubrs } = build(table, [0, glyphId]);
+        return hasNoData(globalSubrs) || (localSubrs && hasNoData(localSubrs));
+      });
+
+      expect(invalid).toEqual([]);
     });
 
     it('includes the names of the glyphs and the strings of the Top DICT', () => {

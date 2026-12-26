@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Subsets of fonts with CFF outlines could not be loaded by PDF viewers
+  and other font readers if none of the included glyphs used a local
+  subroutine of the font. This affected both `createSubset` and
+  `createCffSubsetTable`. In some fonts, such as Inter 4.1, no glyph
+  uses the subroutines, so that no subset could be loaded.
+
 ## 0.5.0 - 2026-12-25
 
 ### Added
