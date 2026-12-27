@@ -197,6 +197,11 @@ Other features can be enabled through the `features` option. If a font
 has no `kern` feature in its `GPOS` table, the legacy `kern` table is
 used instead.
 
+Special spaces that are missing in a font, such as the narrow no-break
+space, use the glyph of the normal space with an adjusted advance. The
+en quad and em quad use the en space and em space if the font has them.
+If the font has no normal space either, the missing glyph is used.
+
 #### GSUB lookup types
 
 | Type | Name                         | Status |

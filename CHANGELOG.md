@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Special spaces that are missing in a font, such as the narrow no-break
+  space (U+202F), are no longer shown as a missing glyph if the font has
+  a normal space. They now use the glyph of the normal space with an
+  adjusted advance. The en quad and em quad use the en space and em
+  space if the font has them.
+
 ## 0.5.1 - 2026-12-27
 
 ### Fixed

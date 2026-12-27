@@ -595,4 +595,17 @@ describe('TextShaper (golden, Source Sans 3, CFF outlines)', () => {
       { glyphId: 2400, codePoints: [770, 769], advance: 0, xOffset: -237, yOffset: 0 }, // circumflex with acute
     ]);
   });
+
+  it('uses the normal space for special spaces that are missing in the font', () => {
+    const shaper = new TextShaper(font);
+
+    const glyphRun = shaper.shape(' \u2003\u2004\u2008', { scriptTag: 'latn' });
+
+    expect(glyphRun.glyphs).toEqual([
+      { glyphId: 1, codePoints: [0x20], advance: 200 },
+      { glyphId: 1, codePoints: [0x2003], advance: 1000 },
+      { glyphId: 1, codePoints: [0x2004], advance: 333 },
+      { glyphId: 1, codePoints: [0x2008], advance: 249 },
+    ]);
+  });
 });

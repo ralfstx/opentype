@@ -1,6 +1,7 @@
 import { type Font } from './font.ts';
 import { type GlyphRun } from './glyph-run.ts';
 import { GposProcessor, GsubProcessor } from './layout-processors.ts';
+import { adjustFallbackSpaces, getSpaceFallback } from './space-fallback.ts';
 import { type GdefTable, GlyphClass } from './tables/gdef.ts';
 import { type HmtxTable } from './tables/hmtx.ts';
 import { type KernTable } from './tables/kern.ts';
@@ -160,6 +161,7 @@ export class TextShaper {
       langSysTag: opts.langSysTag !== undefined ? padTag(opts.langSysTag, 'langSysTag') : undefined,
     };
     this.gsubProcessor?.apply(glyphRun, [...gsubFeatures, ...additionalFeatures], layoutOpts);
+    adjustFallbackSpaces(glyphRun, this.font);
     const markAttachments =
       this.gposProcessor?.apply(glyphRun, [...gposFeatures, ...additionalFeatures], layoutOpts) ??
       new Map<number, number>();
@@ -196,7 +198,7 @@ export class TextShaper {
     const glyphs = [...text].map((s) => {
       const codePoint = s.codePointAt(0)!;
       // By OpenType convention, glyph ID 0 is reserved for the .notdef glyph
-      const glyphId = glyphMapping.get(codePoint) ?? 0;
+      const glyphId = glyphMapping.get(codePoint) || getSpaceFallback(codePoint, this.font) || 0;
       const advance = this.hmtxTable.getMetric(glyphId)?.advanceWidth ?? 0;
       return { glyphId, codePoints: [codePoint], advance };
     });
