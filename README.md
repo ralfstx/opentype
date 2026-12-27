@@ -246,6 +246,11 @@ connects the glyphs of joining scripts such as Arabic.
   without `GDEF` or `GPOS` tables, combining marks are not positioned,
   while some shaping engines position them based on Unicode properties.
 
+## Development
+
+Running `npm install` enables a pre-push hook that runs `npm run verify` on
+every pushed commit. Use `git push --no-verify` to skip it.
+
 ## License
 
 [MIT](LICENSE.txt)
