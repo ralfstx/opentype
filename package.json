@@ -41,6 +41,7 @@
     "CHANGELOG.md"
   ],
   "scripts": {
+    "prepare": "git config core.hooksPath .githooks || true",
     "lint": "eslint --max-warnings 0 . && prettier --check .",
     "check": "tsc -p tsconfig.json",
     "build": "rm -rf dist/ && tsc -p tsconfig.build.json && esbuild src/index.ts --bundle --platform=node --outdir=dist --format=esm",
